@@ -4,8 +4,10 @@
 
 REAPER plug-in extension providing ReaScript bindings for an [Ableton Link](https://www.ableton.com/link/) session, and two sync modes for REAPER:
 
-- **Puppet** follows the session: tempo, start/stop and beat phase. It aims to meet the [Ableton Link Test Plan](https://github.com/Ableton/link/blob/master/TEST-PLAN.md).
+- **Puppet** follows the session: tempo, start/stop and beat phase. It follows the [Ableton Link Test Plan](https://github.com/Ableton/link/blob/master/TEST-PLAN.md), except for its audio alignment tolerance of 3 ms.
 - **Master** also makes the session follow REAPER's tempo and beat, and overrides tempo changes made by others. That is deliberately not Link compliant, so use at most one Master in a session.
+
+REAPER renders its own audio, and an extension can only start its transport and nudge its play rate. Sync is therefore close, but neither sample accurate nor guaranteed to the millisecond.
 
 [Install from ReaPack](https://reapack.com) or
 [download latest release](https://github.com/ak5k/reablink/releases/latest)<br/>
