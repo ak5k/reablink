@@ -605,7 +605,8 @@ const char* defstring_SetMaster =
     "enabled first. Same as Puppet, but "
     "possible beat offset is broadcast to Link "
     "session, effectively forcing "
-    "local REAPER timeline on peers. Only one, if "
+    "local REAPER timeline on peers. Tempo changes "
+    "made by peers are ignored and overridden. Only one, if "
     "any, Blink should be Master in "
     "Link session.";
 

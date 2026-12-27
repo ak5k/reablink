@@ -33,7 +33,7 @@ struct ActiveTempo
     bool linear;
 };
 
-// Keeps REAPER and a Link session in step: Puppet follows the session, Master leads its beat.
+// Keeps REAPER and a Link session in step: Puppet follows the session, Master leads its tempo and beat.
 class Engine
 {
 public:
@@ -76,6 +76,7 @@ private:
     bool isPositionValid();
     void finishPlaying();
     void updateQuantum(const ActiveTempo& tempo);
+    void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session);
     void syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session);
     void syncPhase(const TickInput& input, double frameTime, ableton::Link::SessionState* session);
     void setPlayRate(double rate);

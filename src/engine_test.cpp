@@ -440,6 +440,106 @@ TEST_F(EngineTest, MasterMovesTheSessionInstead)
     EXPECT_NEAR(session->phaseAtTime(now, 4.), std::fmod(fakeReaper.playPosition * 2., 4.), 0.01);
 }
 
+TEST_F(EngineTest, MasterOverridesThePeersTempoWhileStopped)
+{
+    connect(1);
+    engine.setMaster(true);
+    followSession();
+    session->setTempo(90., now);
+    run(1);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+}
+
+TEST_F(EngineTest, MasterOverridesThePeersTempoWhilePlaying)
+{
+    connect(1);
+    engine.setMaster(true);
+    session->setIsPlaying(true, now);
+    fakeReaper.playState = 1;
+    engine.setPuppet(true);
+    run(5);
+    session->setTempo(90., now);
+    run(1);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+}
+
+TEST_F(EngineTest, MasterBringsItsTempoToTheSession)
+{
+    connect(1);
+    fakeReaper.projectBpm = 97.;
+    engine.setMaster(true);
+    followSession();
+    EXPECT_NEAR(session->tempo(), 97., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 97.);
+}
+
+TEST_F(EngineTest, MasterStillFollowsItsOwnTempoRequests)
+{
+    connect(1);
+    engine.setMaster(true);
+    followSession();
+    engine.requestTempo(130.);
+    run(2);
+    EXPECT_NEAR(session->tempo(), 130., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
+}
+
+TEST_F(EngineTest, MasterLaunchesAtItsOwnTempo)
+{
+    connect(1);
+    fakeReaper.markers = {
+        { 0., 100., 4, 4, false},
+        {4.8, 110., 4, 4, false}
+    };
+    engine.setMaster(true);
+    followSession();
+    fakeReaper.cursor = 4.8;
+    session->setIsPlaying(true, now);
+    run(3);
+    session->setTempo(90., now); // during the count-in
+    run(200);
+    ASSERT_EQ(fakeReaper.markers.size(), 2u);
+    EXPECT_NEAR(fakeReaper.markers[0].bpm, 100., 1e-6);
+    EXPECT_NEAR(fakeReaper.markers[1].bpm, 110., 1e-6);
+    EXPECT_NEAR(session->tempo(), 110., 1e-3);
+}
+
+TEST_F(EngineTest, MasterWithoutTempoPushStillIgnoresPeers)
+{
+    connect(1);
+    engine.setMaster(true);
+    engine.setLocalTempoPush(false);
+    followSession();
+    session->setTempo(90., now);
+    run(2);
+    EXPECT_NEAR(session->tempo(), 90., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+}
+
+TEST_F(EngineTest, TempoOutsideLinksRangeSettles)
+{
+    connect(1);
+    fakeReaper.projectBpm = 10.;
+    engine.setMaster(true);
+    followSession();
+    EXPECT_NEAR(session->tempo(), 20., 1e-3); // Link's minimum
+    EXPECT_EQ(fakeReaper.projectBpm, 10.);
+}
+
+TEST_F(EngineTest, LinksTempoRoundingIsNotAChange)
+{
+    connect(1);
+    fakeReaper.projectBpm = 118.;
+    engine.setMaster(true);
+    followSession();
+    engine.setMaster(false);
+    session->setTempo(60e6 / std::round(60e6 / 118.), now); // as peers send it: whole microseconds per beat
+    run(2);
+    EXPECT_EQ(fakeReaper.projectBpm, 118.);
+}
+
 TEST_F(EngineTest, TimelineOffsetIsInSecondsInEveryMeter)
 {
     connect(1);

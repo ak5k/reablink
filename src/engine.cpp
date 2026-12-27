@@ -11,7 +11,9 @@
 #define PREROLL_NAME "reablink pre-roll"
 #define TARGET_NAME  "reablink target"
 
-#define TEMPO_TOLERANCE       1e-6         // BPM
+#define TEMPO_TOLERANCE       1e-6 // BPM
+#define LINK_MIN_TEMPO        20.
+#define LINK_MAX_TEMPO        999.
 #define MARKER_TIME_TOLERANCE 1e-3         // seconds
 #define BEAT_TOLERANCE        1e-6         // beats
 #define PLAY_RATE_STEP        1.0116194403 // 20 cents
@@ -31,6 +33,17 @@ struct Measure
 static bool Differs(double a, double b, double tolerance)
 {
     return std::fabs(a - b) > tolerance;
+}
+
+// Link sends tempo as whole microseconds per beat, so a smaller difference is only rounding.
+static bool IsSameTempo(double a, double b)
+{
+    return std::fabs(60.0e6 / a - 60.0e6 / b) < 1.;
+}
+
+static double ClampToLinkRange(double bpm)
+{
+    return std::min(std::max(bpm, LINK_MIN_TEMPO), LINK_MAX_TEMPO);
 }
 
 static bool IsHostPlaying()
@@ -98,7 +111,7 @@ static ActiveTempo GetActiveTempo(double time)
 static void SetActiveTempo(double time, double bpm)
 {
     ActiveTempo tempo = GetActiveTempo(time);
-    if (!Differs(tempo.bpm, bpm, TEMPO_TOLERANCE))
+    if (IsSameTempo(tempo.bpm, bpm))
         return;
     if (tempo.index < 0)
         SetCurrentBPM(nullptr, bpm, false);
@@ -375,12 +388,15 @@ void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* s
 {
     removePreroll();
 
+    if (mMaster)
+        pushTempo(GetActiveTempo(GetLaunchTarget()).bpm, input, session);
     double bpm = session->tempo();
     double quantum = mQuantum;
     double quantumTime = 60. / bpm * quantum;
 
     // A tempo change moves the measures after it, so find the target again.
-    SetActiveTempo(GetLaunchTarget(), bpm);
+    if (!mMaster)
+        SetActiveTempo(GetLaunchTarget(), bpm);
     double target = GetLaunchTarget();
     ActiveTempo targetTempo = GetActiveTempo(target);
     mTargetRegion = AddProjectMarker2(nullptr, true, target, target + quantumTime, TARGET_NAME, -1, 0);
@@ -461,42 +477,38 @@ void Engine::updateQuantum(const ActiveTempo& tempo)
     mQuantumSet = false;
 }
 
-// Whichever side changed since the last tick passes its tempo to the other.
+void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session)
+{
+    bpm = ClampToLinkRange(bpm);
+    if (mLocalTempoPush && !IsSameTempo(bpm, session->tempo()))
+        session->setTempo(bpm, input.hostTime);
+}
+
+// Whichever side changed since the last tick passes its tempo to the other. A Master overrides the
+// peers' tempo with its own; only a request made through ReaBlink changes it.
 void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session)
 {
     double position = GetHostPosition();
     ActiveTempo host = GetActiveTempo(position);
     bool isLaunching = mLaunchStage != LAUNCH_NONE;
 
-    bool sessionChanged = tempoRequested || mTempoPending;
-    bool hostChanged = false;
-    if (mTempoKnown)
-    {
-        sessionChanged = sessionChanged || Differs(session->tempo(), mSessionTempo, TEMPO_TOLERANCE);
-        // While stopped, moving the cursor to another marker is not a tempo change.
-        if (mPlaying)
-            hostChanged = Differs(host.bpm, mHostTempo, TEMPO_TOLERANCE);
-        else
-            hostChanged = host.index == mMarkerIndex && Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
-    }
-    else if (input.numPeers > 0)
-    {
-        sessionChanged = true; // joining: the session's tempo wins
-    }
-    else
-    {
-        hostChanged = true;
-    }
+    // Without peers there is no session to join, so REAPER's tempo wins at first.
+    bool sessionChanged = mTempoKnown ? !IsSameTempo(session->tempo(), mSessionTempo) : input.numPeers > 0;
+    bool hostChanged = !mTempoKnown;
+    if (mTempoKnown && mPlaying)
+        hostChanged = Differs(host.bpm, mHostTempo, TEMPO_TOLERANCE);
+    else if (mTempoKnown) // moving the cursor to another marker is not a tempo change
+        hostChanged = host.index == mMarkerIndex && Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
 
-    if (sessionChanged)
+    if (tempoRequested || mTempoPending || (sessionChanged && !mMaster))
     {
         mTempoPending = mPlaying && IsInLastLoopBeat(position);
         if (!mTempoPending)
             SetActiveTempo(position, session->tempo());
     }
-    else if (hostChanged && !isLaunching && mLocalTempoPush && Differs(host.bpm, session->tempo(), TEMPO_TOLERANCE))
+    else if (mMaster ? sessionChanged || hostChanged : hostChanged && !isLaunching)
     {
-        session->setTempo(host.bpm, input.hostTime);
+        pushTempo(host.bpm, input, session);
     }
 
     host = GetActiveTempo(position);
