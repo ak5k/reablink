@@ -14,11 +14,16 @@ jobs:
 
   test-linux:
     name: test-${{ matrix.preset }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         preset: [ci, ci-debug, asan, tsan]
+        os: [ubuntu-latest]
+        include:
+          # The realtime sanitizer needs Clang 20 or later.
+          - preset: rtsan
+            os: ubuntu-26.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,8 +34,8 @@ jobs:
           path: build/${{ matrix.preset }}/_deps
           key: test-${{ matrix.preset }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake') }}
 
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
