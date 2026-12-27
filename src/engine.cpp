@@ -6,7 +6,7 @@
 
 #include "engine.hpp"
 
-#include "RollingAverage.hpp"
+#include "rolling_average.hpp"
 #include "global_vars.hpp"
 
 #include <WDL/wdltypes.h>
@@ -436,8 +436,10 @@ void AudioEngine::audioCallback(const std::chrono::microseconds hostTime, const 
 
         // set tempo if host /
         //   timeline has changed it
-        if (sessionState.beatAtTime(hostTime, engineData.quantum) > 0. && //
-            hostBpm != sessionState.tempo() &&                            //
+        if (sessionState.beatAtTime(hostTime, engineData.quantum) > 0.
+            && //
+            hostBpm != sessionState.tempo()
+            && //
             !(engineData.requestedTempo > 0.))
         {
             if (isLocalTempoPushEnabled)
@@ -493,10 +495,14 @@ void AudioEngine::audioCallback(const std::chrono::microseconds hostTime, const 
         static auto limit = std::max(frame_time / limit_denom,
                                      buf_len_time / limit_denom); // seconds
 
-        if (!isMaster && isPuppet && mLink.numPeers() > 0 && !quantized_launch
+        if (!isMaster
+            && isPuppet
+            && mLink.numPeers() > 0
+            && !quantized_launch
             && (sessionState.beatAtTime(hostTime, engineData.quantum) < 0
                 || sessionState.beatAtTime(hostTime, engineData.quantum) > 1.666)
-            && abs(diff) > limit && abs(reaper_phase_current - link_phase_current) < 0.5
+            && abs(diff) > limit
+            && abs(reaper_phase_current - link_phase_current) < 0.5
             && GetToggleCommandState(40620) == 0)
         {
             limit = std::max(frame_time / limit_denom / 2,
