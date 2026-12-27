@@ -8,7 +8,31 @@
 #define REAPERAPI_IMPLEMENT
 #include <reaper_plugin_functions.h>
 
+#if defined(__has_feature)
+#if __has_feature(realtime_sanitizer)
+#include <sanitizer/rtsan_interface.h>
+#define ALLOW_BLOCKING __rtsan::ScopedDisabler allowBlocking;
+#endif
+#endif
+#ifndef ALLOW_BLOCKING
+#define ALLOW_BLOCKING
+#endif
+
 FakeReaper fakeReaper;
+
+// The realtime sanitizer checks our code, not the fakes.
+template <auto function>
+struct Unchecked;
+
+template <typename Result, typename... Args, Result (*function)(Args...)>
+struct Unchecked<function>
+{
+    static Result call(Args... args)
+    {
+        ALLOW_BLOCKING
+        return function(args...);
+    }
+};
 
 struct Signature
 {
@@ -128,6 +152,7 @@ static void FakeOnPlayButton()
 {
     fakeReaper.playState = 1;
     fakeReaper.playPosition = fakeReaper.cursor;
+    fakeReaper.startDelay = 0.01; // one buffer in the engine tests
     fakeReaper.playCount++;
 }
 
@@ -322,6 +347,7 @@ static int FakeCountProjectMarkers(ReaProject*, int*, int*)
 static int
 FakeEnumProjectMarkers2(ReaProject*, int index, bool* isRegion, double* start, double* end, const char** name, int* id)
 {
+    fakeReaper.enumeratedCount++;
     if (index < 0 || index >= (int)fakeReaper.regions.size())
         return 0;
     const FakeRegion& region = fakeReaper.regions[index];
@@ -342,6 +368,14 @@ static bool FakeDeleteProjectMarkerByIndex(ReaProject*, int index)
 {
     fakeReaper.regions.erase(fakeReaper.regions.begin() + index);
     return true;
+}
+
+static bool FakeDeleteProjectMarker(ReaProject*, int id, bool)
+{
+    for (int i = 0; i < (int)fakeReaper.regions.size(); i++)
+        if (fakeReaper.regions[i].id == id)
+            return FakeDeleteProjectMarkerByIndex(nullptr, i);
+    return false;
 }
 
 static void FakeGetLastMarkerAndCurRegion(ReaProject*, double time, int*, int* region)
@@ -413,6 +447,7 @@ static void FakePreventUIRefresh(int)
 
 static void FakeUpdateTimeline()
 {
+    fakeReaper.redrawCount++;
 }
 
 static int Fakeplugin_register(const char* name, void* pointer)
@@ -471,13 +506,14 @@ void ResetFakeReaper()
         delete item;
     fakeReaper = FakeReaper();
 
-#define FAKE(name) name = Fake##name
+#define FAKE(name) name = Unchecked<Fake##name>::call
     FAKE(AddProjectMarker2);
     FAKE(AddRemoveReaScript);
     FAKE(Audio_RegHardwareHook);
     FAKE(CSurf_OnPlayRateChange);
     FAKE(CountProjectMarkers);
     FAKE(CreateNewMIDIItemInProj);
+    FAKE(DeleteProjectMarker);
     FAKE(DeleteProjectMarkerByIndex);
     FAKE(DeleteTempoTimeSigMarker);
     FAKE(DeleteTrackMediaItem);
@@ -528,6 +564,9 @@ void AdvancePlayback(double seconds)
     if ((fakeReaper.playState & 1) == 0)
         return;
     double previous = fakeReaper.playPosition;
+    double wait = std::min(seconds, fakeReaper.startDelay);
+    fakeReaper.startDelay -= wait;
+    seconds -= wait;
     fakeReaper.playPosition += seconds * fakeReaper.playRate;
     fakeReaper.nextBlockPosition = fakeReaper.playPosition;
     if (fakeReaper.queuedRegion == 0)

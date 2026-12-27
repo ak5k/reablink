@@ -35,7 +35,11 @@ struct ActiveTempo
     bool linear;
 };
 
-// Keeps REAPER and a Link session in step: Puppet follows the session, Master leads its tempo and beat.
+// Keeps REAPER and a Link session in step. The tick is realtime critical although it runs on the main
+// thread: no allocations, locks or waits, no work that grows with the project except when a launch
+// is prepared, and nothing slow between reading the time and starting the transport.
+//
+// Puppet follows the session, Master leads its tempo and beat.
 class Engine
 {
 public:
@@ -57,7 +61,7 @@ public:
 
     // Main thread
     void setPuppet(bool enabled);
-    void tick(const TickInput& input, ableton::Link::SessionState* session);
+    bool tick(const TickInput& input, ableton::Link::SessionState* session); // true to commit the session
     void release(); // stop controlling REAPER; its transport keeps running
     void forgetProject();
 
@@ -65,14 +69,18 @@ private:
     enum LaunchStage
     {
         LAUNCH_NONE,
-        LAUNCH_STARTED, // playing the pre-roll region
-        LAUNCH_QUEUED,  // the jump to the target region is queued
+        LAUNCH_PREPARED, // the pre-roll region exists
+        LAUNCH_STARTED,  // playing the pre-roll region
+        LAUNCH_QUEUED,   // the jump to the target region is queued
     };
 
+    void update(const TickInput& input, ableton::Link::SessionState* session);
     void updateTransport(const TickInput& input, ableton::Link::SessionState* session);
     void launch(const TickInput& input, ableton::Link::SessionState* session);
+    void startTransport();
+    void preparePreroll(const TickInput& input, ableton::Link::SessionState* session);
     void startPreroll(const TickInput& input, ableton::Link::SessionState* session);
-    void updatePreroll();
+    void updateLaunch(const TickInput& input, ableton::Link::SessionState* session);
     void removePreroll();
     void beginPlaying();
     bool isPositionValid();
@@ -103,12 +111,17 @@ private:
     double mStalePlayPosition{0.};
     LaunchStage mLaunchStage{LAUNCH_NONE};
     int mTargetRegion{0};
+    int mPrerollRegion{0};
+    double mPrerollStart{0.};
+    double mPrerollQuantum{4.};
+    double mPrerollBeatTime{0.5}; // seconds
     MediaItem* mPrerollItem{nullptr};
 
     // Tempo and time signature, as seen in the last tick
     ReaProject* mProject{nullptr};
     bool mTempoKnown{false};
     bool mTempoPending{false};
+    bool mTempoMapChanged{false}; // the timeline needs a redraw
     double mSessionTempo{0.};
     double mHostTempo{0.};
     double mMarkerTempo{0.};

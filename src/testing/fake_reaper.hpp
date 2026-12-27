@@ -28,8 +28,8 @@ struct FakeItem
 };
 
 // Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
-// GetPlayPosition2 lags behind a start, a 0/0 time signature removes the marker's own one, and
-// a tempo change keeps the cursor and later markers and regions at their musical position.
+// playback starts in the next audio buffer, GetPlayPosition2 lags behind a start, a 0/0 time signature removes the
+// marker's own one, and a tempo change keeps the cursor and later markers and regions at their musical position.
 struct FakeReaper
 {
     double projectBpm = 120.;
@@ -43,6 +43,7 @@ struct FakeReaper
     double playPosition = 0.;
     double nextBlockPosition = 0.; // stays at the previous playback's value until audio runs
     double cursor = 0.;
+    double startDelay = 0.; // until the first buffer that begins after OnPlayButton
     double playRate = 1.;
     double length = 0.;
     bool repeat = false;
@@ -51,6 +52,8 @@ struct FakeReaper
     int queuedRegion = 0;
     int stopCount = 0;
     int playCount = 0;
+    int redrawCount = 0;
+    int enumeratedCount = 0; // markers and regions looked at
 
     std::map<std::string, void*> registered;
     int registerCount = 0;

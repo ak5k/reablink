@@ -104,8 +104,8 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     input.numPeers = (int)session->link.numPeers();
 
     ableton::Link::SessionState state = session->link.captureAppSessionState();
-    session->engine.tick(input, &state);
-    session->link.commitAppSessionState(state);
+    if (session->engine.tick(input, &state)) // committing allocates and wakes Link's thread
+        session->link.commitAppSessionState(state);
 }
 
 static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook_register_t* hook)

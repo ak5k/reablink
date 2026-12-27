@@ -56,6 +56,14 @@
                 "CMAKE_C_FLAGS": "-fsanitize=thread",
                 "CMAKE_CXX_FLAGS": "-fsanitize=thread"
             }
+        },
+        {
+            "name": "rtsan",
+            "inherits": "sanitizer",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-fsanitize=realtime",
+                "CMAKE_CXX_FLAGS": "-fsanitize=realtime"
+            }
         }
     ],
     "buildPresets": [
@@ -65,7 +73,8 @@
         { "name": "ci", "configurePreset": "ci" },
         { "name": "ci-debug", "configurePreset": "ci-debug" },
         { "name": "asan", "configurePreset": "asan" },
-        { "name": "tsan", "configurePreset": "tsan" }
+        { "name": "tsan", "configurePreset": "tsan" },
+        { "name": "rtsan", "configurePreset": "rtsan" }
     ],
     "testPresets": [
         {
@@ -80,6 +89,7 @@
         { "name": "ci", "inherits": "base", "configurePreset": "ci" },
         { "name": "ci-debug", "inherits": "base", "configurePreset": "ci-debug" },
         { "name": "asan", "inherits": "base", "configurePreset": "asan" },
-        { "name": "tsan", "inherits": "base", "configurePreset": "tsan" }
+        { "name": "tsan", "inherits": "base", "configurePreset": "tsan" },
+        { "name": "rtsan", "inherits": "base", "configurePreset": "rtsan" }
     ]
 }

@@ -11,6 +11,22 @@ using reablink::TickInput;
 typedef ableton::Link::SessionState SessionState;
 
 static const double TICK = 0.012;
+static const double BUFFER = 0.01;
+
+// Every tick runs under the realtime sanitizer in the rtsan build: no allocations, locks or waits.
+#if defined(__has_feature)
+#if __has_feature(realtime_sanitizer)
+#define REALTIME [[clang::nonblocking]]
+#endif
+#endif
+#ifndef REALTIME
+#define REALTIME
+#endif
+
+static bool Tick(Engine* engine, const TickInput& input, SessionState* session) REALTIME
+{
+    return engine->tick(input, session);
+}
 
 class EngineTest : public testing::Test
 {
@@ -43,8 +59,8 @@ protected:
             now += std::chrono::microseconds(12000);
             AdvancePlayback(TICK);
             double position = fakeReaper.nextBlockPosition + positionError;
-            TickInput input = {now, now, 0.01, position, positionError == 0., numPeers};
-            engine.tick(input, session.get());
+            TickInput input = {now, now, BUFFER, position, positionError == 0., numPeers};
+            sessionChanged = Tick(&engine, input, session.get());
         }
     }
 
@@ -58,7 +74,8 @@ protected:
     std::unique_ptr<SessionState> session;
     std::chrono::microseconds now{0};
     int numPeers{0};
-    double positionError{0.}; // of a position read while REAPER processes a buffer
+    bool sessionChanged{false}; // by the last tick
+    double positionError{0.};   // of a position read while REAPER processes a buffer
 };
 
 TEST_F(EngineTest, LocalPlaybackStartsTheSession)
@@ -322,11 +339,11 @@ TEST_F(EngineTest, QuantizedLaunchCountsInFromTheSessionPhase)
     followSession();
     run(82); // 83 ticks of 12 ms: 0.996 s, almost beat 2 of 4
     session->setIsPlaying(true, now);
-    run(1);
+    run(2);
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
     double preroll = fakeReaper.regions[1].start;
     EXPECT_NEAR(fakeReaper.regions[1].end - preroll, 2., 1e-6);
-    EXPECT_NEAR(fakeReaper.playPosition - preroll, 84 * TICK, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - preroll, 85 * TICK + BUFFER, 1e-4);
 }
 
 TEST_F(EngineTest, QuantizedLaunchInSixEightCountsInQuarterNotes)
@@ -338,11 +355,114 @@ TEST_F(EngineTest, QuantizedLaunchInSixEightCountsInQuarterNotes)
     followSession();
     run(82);
     session->setIsPlaying(true, now);
-    run(1);
+    run(2);
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
     double preroll = fakeReaper.regions[1].start;
     EXPECT_NEAR(fakeReaper.regions[1].end - preroll, 1.5, 1e-6);
-    EXPECT_NEAR(fakeReaper.playPosition - preroll, 84 * TICK, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - preroll, 85 * TICK + BUFFER, 1e-4);
+}
+
+TEST_F(EngineTest, SlowPreparationDoesNotDelayTheLaunch)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(1);
+    now += std::chrono::microseconds(40000); // the project edits took this long
+    run(1);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    EXPECT_EQ(fakeReaper.playState, 1);
+    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, 3 * TICK + 0.04 + BUFFER, 1e-4);
+}
+
+TEST_F(EngineTest, StoppingBeforeThePreparedLaunchCleansUp)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(1);
+    session->setIsPlaying(false, now);
+    run(2);
+    EXPECT_EQ(fakeReaper.playState, 0);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_TRUE(fakeReaper.markers.empty());
+}
+
+TEST_F(EngineTest, LaunchWaitsForTheNextQuantumWhenItsEndIsTooClose)
+{
+    connect(1);
+    followSession();
+    run(158); // 1.908 s of the 2 s quantum
+    session->setIsPlaying(true, now);
+    run(2);
+    EXPECT_EQ(fakeReaper.playState, 0);
+    run(6);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    EXPECT_EQ(fakeReaper.playState, 1);
+    EXPECT_LT(fakeReaper.playPosition - fakeReaper.regions[1].start, 0.1);
+    run(200);
+    EXPECT_NEAR(std::fmod(fakeReaper.playPosition * 2., 4.), session->phaseAtTime(now, 4.), 0.01);
+}
+
+TEST_F(EngineTest, LandingDoesNotSearchTheProject)
+{
+    connect(1);
+    for (int i = 0; i < 400; i++)
+        fakeReaper.regions.push_back({1000 + i, 0., 1., "region"});
+    fakeReaper.cursor = 2.;
+    followSession();
+    session->setIsPlaying(true, now);
+    run(2);
+    fakeReaper.enumeratedCount = 0;
+    run(200);
+    EXPECT_EQ(fakeReaper.regions.size(), 400u);
+    EXPECT_LE(fakeReaper.enumeratedCount, 200); // at most one per tick
+}
+
+TEST_F(EngineTest, LeftoversOfASavedLaunchAreRemoved)
+{
+    connect(1);
+    fakeReaper.markers = {
+        {0., 120., 4, 4, false},
+        {8.,  90., 4, 4, false}
+    };
+    fakeReaper.regions = {
+        {5, 0.,  2.,   "reablink target"},
+        {6, 8., 10., "reablink pre-roll"}
+    };
+    fakeReaper.nextRegionId = 7;
+    followSession();
+    session->setIsPlaying(true, now);
+    run(300);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_EQ(fakeReaper.markers.size(), 1u);
+}
+
+TEST_F(EngineTest, OnlyRealChangesNeedACommit)
+{
+    connect(1);
+    followSession();
+    run(5);
+    EXPECT_FALSE(sessionChanged);
+    engine.requestTempo(130.);
+    run(1);
+    EXPECT_TRUE(sessionChanged);
+    run(1);
+    EXPECT_FALSE(sessionChanged);
+    engine.requestStart();
+    run(1);
+    EXPECT_TRUE(sessionChanged);
+}
+
+TEST_F(EngineTest, TimelineIsRedrawnOnlyAfterATempoChange)
+{
+    connect(1);
+    followSession();
+    run(100);
+    EXPECT_EQ(fakeReaper.redrawCount, 0);
+    session->setTempo(130., now);
+    run(100);
+    EXPECT_EQ(fakeReaper.redrawCount, 1);
 }
 
 TEST_F(EngineTest, LaunchOffsetMovesTheStart)
@@ -352,9 +472,9 @@ TEST_F(EngineTest, LaunchOffsetMovesTheStart)
     followSession();
     run(82);
     session->setIsPlaying(true, now);
-    run(1);
+    run(2);
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
-    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, 84 * TICK + 0.05, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, 85 * TICK + BUFFER + 0.05, 1e-4);
 }
 
 TEST_F(EngineTest, QuantizedLaunchLandsInPhaseAndCleansUp)
@@ -406,7 +526,7 @@ TEST_F(EngineTest, QuantizedLaunchWorksWithoutTracks)
     connect(1);
     followSession();
     session->setIsPlaying(true, now);
-    run(1);
+    run(2);
     EXPECT_EQ(fakeReaper.playState, 1);
     EXPECT_TRUE(fakeReaper.items.empty());
 }
