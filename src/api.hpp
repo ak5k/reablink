@@ -1,10 +1,7 @@
-#ifndef API_HPP
-#define API_HPP
+#pragma once
 
 namespace reablink
 {
-void Init(void* rec);
-// void Unregister();
+void Init();
+void Shutdown();
 } // namespace reablink
-
-#endif // API_HPP

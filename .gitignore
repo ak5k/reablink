@@ -5,3 +5,4 @@
 /package
 ReaBlinkConfig.h
 ReaBlink_Monitor_installer.lua
+CMakeUserPresets.json

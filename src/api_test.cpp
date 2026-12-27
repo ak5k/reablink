@@ -1,0 +1,171 @@
+#include "api.hpp"
+
+#include "testing/fake_reaper.hpp"
+
+#include <WDL/wdltypes.h>
+#include <reaper_plugin.h>
+#include <gtest/gtest.h>
+#include <string.h>
+
+struct PublishedFunction
+{
+    const char* name;
+    const char* returnType;
+    const char* parameterTypes;
+    const char* parameterNames;
+};
+
+// The ReaScript API as released in v0.5.7. Scripts depend on it: add functions, never change these.
+static const PublishedFunction publishedFunctions[] = {
+    {        "GetAudioBufferTimingInfo",   "void",      "int*,double*,double*",                "lenOut,srateOut,timeOut"},
+    {                   "GetBeatAtTime", "double",             "double,double",                           "time,quantum"},
+    {                     "GetClockNow", "double",                          "",                                       ""},
+    {                      "GetEnabled",   "bool",                          "",                                       ""},
+    {                       "GetMaster",   "bool",                          "",                                       ""},
+    {                     "GetNumPeers",    "int",                          "",                                       ""},
+    {                  "GetPhaseAtTime", "double",             "double,double",                           "time,quantum"},
+    {                      "GetPlaying",   "bool",                          "",                                       ""},
+    {                       "GetPuppet",   "bool",                          "",                                       ""},
+    {                      "GetQuantum", "double",                          "",                                       ""},
+    {         "GetStartStopSyncEnabled",   "bool",                          "",                                       ""},
+    {                        "GetTempo", "double",                          "",                                       ""},
+    {                   "GetTimeAtBeat", "double",             "double,double",                           "beat,quantum"},
+    {               "GetTimeForPlaying", "double",                          "",                                       ""},
+    {               "GetTimelineOffset", "double",                          "",                                       ""},
+    {                      "GetVersion", "double",                          "",                                       ""},
+    {"SetBeatAtStartPlayingTimeRequest",   "void",             "double,double",                           "beat,quantum"},
+    {              "SetBeatAtTimeForce",   "void",      "double,double,double",                       "bpm,time,quantum"},
+    {            "SetBeatAtTimeRequest",   "void",      "double,double,double",                       "bpm,time,quantum"},
+    {     "SetCaptureTransportCommands",   "void",                      "bool",                                 "enable"},
+    {                      "SetEnabled",   "void",                      "bool",                                 "enable"},
+    {                 "SetLaunchOffset",   "void",                    "double",                                 "offset"},
+    {                       "SetMaster",   "void",                      "bool",                                 "enable"},
+    {                      "SetPlaying",   "void",               "bool,double",                           "playing,time"},
+    {  "SetPlayingAndBeatAtTimeRequest",   "void", "bool,double,double,double",              "playing,time,beat,quantum"},
+    {                       "SetPuppet",   "void",                "bool,bool*", "enable,localTempoPushEnabledInOptional"},
+    {                      "SetQuantum",   "void",                    "double",                                "quantum"},
+    {         "SetStartStopSyncEnabled",   "void",                      "bool",                                 "enable"},
+    {                        "SetTempo",   "void",                    "double",                                    "bpm"},
+    {                  "SetTempoAtTime",   "void",             "double,double",                               "bpm,time"},
+    {                       "StartStop",   "void",                          "",                                       ""},
+};
+
+class ApiTest : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ResetFakeReaper();
+        reablink::Init();
+    }
+
+    void TearDown() override
+    {
+        reablink::Shutdown();
+    }
+
+    template <typename Function>
+    Function* get(const char* name)
+    {
+        return (Function*)fakeReaper.registered[std::string("API_Blink_") + name];
+    }
+};
+
+TEST_F(ApiTest, PublishedFunctionsAreUnchanged)
+{
+    for (const PublishedFunction& published : publishedFunctions)
+    {
+        SCOPED_TRACE(published.name);
+        std::string name = published.name;
+        EXPECT_NE(fakeReaper.registered["API_Blink_" + name], nullptr);
+        EXPECT_NE(fakeReaper.registered["APIvararg_Blink_" + name], nullptr);
+        const char* definition = (const char*)fakeReaper.registered["APIdef_Blink_" + name];
+        ASSERT_NE(definition, nullptr);
+        EXPECT_STREQ(definition, published.returnType);
+        definition += strlen(definition) + 1;
+        EXPECT_STREQ(definition, published.parameterTypes);
+        definition += strlen(definition) + 1;
+        EXPECT_STREQ(definition, published.parameterNames);
+        definition += strlen(definition) + 1;
+        EXPECT_GT(strlen(definition), 0u);
+    }
+}
+
+TEST_F(ApiTest, ShutdownUnregistersEverything)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetEnabled")(true);
+    reablink::Shutdown();
+    EXPECT_TRUE(fakeReaper.registered.empty());
+    EXPECT_EQ(fakeReaper.audioHookCount, 0);
+    EXPECT_EQ(fakeReaper.timerCount, 0);
+}
+
+TEST_F(ApiTest, EnablingTwiceIsTheSameAsOnce)
+{
+    get<void(bool)>("SetEnabled")(true);
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_TRUE(get<bool()>("GetEnabled")());
+    EXPECT_EQ(fakeReaper.audioHookCount, 1);
+    get<void(bool)>("SetEnabled")(false);
+    EXPECT_FALSE(get<bool()>("GetEnabled")());
+    EXPECT_EQ(fakeReaper.audioHookCount, 0);
+    EXPECT_EQ(fakeReaper.timerCount, 0);
+}
+
+TEST_F(ApiTest, CapturingTwiceRegistersOneHook)
+{
+    int count = fakeReaper.registerCount;
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    EXPECT_EQ(fakeReaper.registerCount, count + 1);
+}
+
+TEST_F(ApiTest, CommandsAreCapturedOnlyWhileEnabled)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
+    EXPECT_FALSE(onCommand(40044, 0));
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_TRUE(onCommand(40044, 0)); // play/stop
+    EXPECT_TRUE(onCommand(1016, 0));  // stop
+    EXPECT_TRUE(onCommand(41129, 0)); // tempo up
+    EXPECT_FALSE(onCommand(1013, 0)); // record
+}
+
+TEST_F(ApiTest, PlayWhilePlayingIsLeftToReaper)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetEnabled")(true);
+    get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
+    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
+    EXPECT_FALSE(onCommand(1007, 0));
+}
+
+TEST_F(ApiTest, BufferTimingStaysReadableAfterDisabling)
+{
+    get<void(bool)>("SetEnabled")(true);
+    audio_hook_register_t* hook = fakeReaper.audioHook;
+    ASSERT_NE(hook, nullptr);
+    hook->OnAudioBuffer(false, 480, 48000., hook);
+    hook->OnAudioBuffer(true, 480, 48000., hook);
+    get<void(bool)>("SetEnabled")(false);
+
+    int length = 0;
+    double sampleRate = 0.;
+    double startTime = 0.;
+    get<void(int*, double*, double*)>("GetAudioBufferTimingInfo")(&length, &sampleRate, &startTime);
+    EXPECT_EQ(length, 480);
+    EXPECT_EQ(sampleRate, 48000.);
+    EXPECT_GT(startTime, 0.);
+}
+
+TEST_F(ApiTest, ModesAndQuantumRoundTrip)
+{
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    EXPECT_TRUE(get<bool()>("GetPuppet")());
+    get<void(bool)>("SetMaster")(true);
+    EXPECT_TRUE(get<bool()>("GetMaster")());
+    get<void(double)>("SetQuantum")(3.);
+    EXPECT_EQ(get<double()>("GetQuantum")(), 3.);
+}
