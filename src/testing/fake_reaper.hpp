@@ -55,6 +55,7 @@ struct FakeReaper
     std::map<std::string, void*> registered;
     int registerCount = 0;
     int audioHookCount = 0;
+    struct audio_hook_register_t* audioHook = nullptr;
     int timerCount = 0;
 };
 

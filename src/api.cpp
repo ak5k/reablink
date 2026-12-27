@@ -1,5 +1,6 @@
 #include "api.hpp"
 
+#include "buffer_timing.hpp"
 #include "config.h"
 #include "engine.hpp"
 #include "reascript_vararg.hpp"
@@ -57,10 +58,8 @@ static bool isRunning{false};
 static bool isCapturingCommands{false};
 static UINT_PTR timerId{0};
 
-// Written by the audio thread
-static std::atomic<int> bufferLength{0};
-static std::atomic<double> bufferSampleRate{0.};
-static std::atomic<double> bufferStartTime{0.};
+static BufferTimingFeed bufferTimingFeed; // written by the audio thread
+static unsigned lastIgnoredBuffer{0};     // begun before Link was enabled
 
 static const ableton::Link::Clock audioClock;
 
@@ -80,16 +79,28 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     (void)hwnd;
     (void)message;
     (void)time;
-    // Without an audio device there is no buffer to schedule.
-    if (id != timerId || bufferSampleRate <= 0. || bufferLength <= 0)
+    if (id != timerId)
         return;
+
+    BufferTiming timing = {};
+    unsigned buffer = bufferTimingFeed.read(&timing);
+    if (buffer == lastIgnoredBuffer || timing.length <= 0 || timing.sampleRate <= 0.)
+        return; // no audio, so nothing to schedule
+
+    // REAPER moves the play position while it processes a buffer, so the position belongs to this
+    // timing only when it was read after that and before the next buffer.
+    bool wasFinished = bufferTimingFeed.isLatestFinished(buffer);
+    double playPosition = GetPlayPosition2();
+    bool isPlayPositionCurrent = wasFinished && bufferTimingFeed.isLatestFinished(buffer);
 
     LinkSession* session = GetLinkSession();
     TickInput input = {};
     input.now = session->link.clock().micros();
-    input.bufferTime = bufferLength / bufferSampleRate;
+    input.bufferTime = timing.length / timing.sampleRate;
     input.hostTime =
-        std::chrono::microseconds(llround((bufferStartTime + GetOutputLatency() + input.bufferTime) * 1.0e6));
+        std::chrono::microseconds(llround((timing.startTime + GetOutputLatency() + input.bufferTime) * 1.0e6));
+    input.playPosition = playPosition;
+    input.isPlayPositionCurrent = isPlayPositionCurrent;
     input.numPeers = (int)session->link.numPeers();
 
     ableton::Link::SessionState state = session->link.captureAppSessionState();
@@ -101,10 +112,9 @@ static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook
 {
     (void)hook;
     if (isPost)
-        return;
-    bufferLength = length;
-    bufferSampleRate = sampleRate;
-    bufferStartTime = audioClock.micros().count() / 1.0e6;
+        bufferTimingFeed.endBuffer();
+    else
+        bufferTimingFeed.beginBuffer({length, sampleRate, audioClock.micros().count() / 1.0e6});
 }
 
 static audio_hook_register_t audioHook{OnAudioBuffer, nullptr, nullptr, 0, 0, nullptr};
@@ -168,9 +178,11 @@ const char* defstring_GetTimelineOffset =
  */
 void GetAudioBufferTimingInfo(int* lenOut, double* srateOut, double* timeOut)
 {
-    *lenOut = bufferLength;
-    *srateOut = bufferSampleRate;
-    *timeOut = bufferStartTime;
+    BufferTiming timing = {};
+    bufferTimingFeed.read(&timing);
+    *lenOut = timing.length;
+    *srateOut = timing.sampleRate;
+    *timeOut = timing.startTime;
 }
 
 const char* defstring_GetAudioBufferTimingInfo =
@@ -206,6 +218,8 @@ void SetEnabled(bool enable)
     session->link.enable(enable);
     if (enable)
     {
+        BufferTiming timing = {};
+        lastIgnoredBuffer = bufferTimingFeed.read(&timing);
         Audio_RegHardwareHook(true, &audioHook);
         timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
     }
@@ -214,7 +228,6 @@ void SetEnabled(bool enable)
         KillTimer(nullptr, timerId);
         timerId = 0;
         Audio_RegHardwareHook(false, &audioHook);
-        bufferSampleRate = 0.;
         session->engine.release();
     }
 }

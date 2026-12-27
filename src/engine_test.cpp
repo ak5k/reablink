@@ -42,7 +42,8 @@ protected:
         {
             now += std::chrono::microseconds(12000);
             AdvancePlayback(TICK);
-            TickInput input = {now, now, 0.01, numPeers};
+            double position = fakeReaper.nextBlockPosition + positionError;
+            TickInput input = {now, now, 0.01, position, positionError == 0., numPeers};
             engine.tick(input, session.get());
         }
     }
@@ -57,6 +58,7 @@ protected:
     std::unique_ptr<SessionState> session;
     std::chrono::microseconds now{0};
     int numPeers{0};
+    double positionError{0.}; // of a position read while REAPER processes a buffer
 };
 
 TEST_F(EngineTest, LocalPlaybackStartsTheSession)
@@ -552,6 +554,26 @@ TEST_F(EngineTest, TimelineOffsetIsInSecondsInEveryMeter)
     engine.setPuppet(true);
     run(8);
     EXPECT_NEAR(engine.timelineOffset(), 0.05, 0.002);
+}
+
+TEST_F(EngineTest, PositionFromAnotherBufferDoesNotCount)
+{
+    connect(1);
+    session->setIsPlaying(true, now);
+    fakeReaper.playState = 1;
+    engine.setPuppet(true);
+    run(200);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+    for (int i = 0; i < 20; i++)
+    {
+        positionError = -0.05;
+        run(3);
+        EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+        positionError = 0.;
+        run(1);
+        EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+    }
+    EXPECT_EQ(fakeReaper.playRate, 1.);
 }
 
 TEST_F(EngineTest, TimelineOffsetIsSteadyAcrossTheBeat)

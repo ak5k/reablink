@@ -521,7 +521,11 @@ void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Lin
 
 void Engine::syncPhase(const TickInput& input, double frameTime, ableton::Link::SessionState* session)
 {
-    double position = GetPlayPosition2();
+    // Right after a start, the tick's position can still be the previous playback's.
+    if (!input.isPlayPositionCurrent || input.playPosition == mStalePlayPosition)
+        return;
+
+    double position = input.playPosition;
     int measure = 0;
     int denominator = 4;
     double beat = TimeMap2_timeToBeats(nullptr, position, &measure, nullptr, nullptr, &denominator);

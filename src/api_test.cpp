@@ -3,6 +3,7 @@
 #include "testing/fake_reaper.hpp"
 
 #include <WDL/wdltypes.h>
+#include <reaper_plugin.h>
 #include <gtest/gtest.h>
 #include <string.h>
 
@@ -139,6 +140,24 @@ TEST_F(ApiTest, PlayWhilePlayingIsLeftToReaper)
     get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
     bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
     EXPECT_FALSE(onCommand(1007, 0));
+}
+
+TEST_F(ApiTest, BufferTimingStaysReadableAfterDisabling)
+{
+    get<void(bool)>("SetEnabled")(true);
+    audio_hook_register_t* hook = fakeReaper.audioHook;
+    ASSERT_NE(hook, nullptr);
+    hook->OnAudioBuffer(false, 480, 48000., hook);
+    hook->OnAudioBuffer(true, 480, 48000., hook);
+    get<void(bool)>("SetEnabled")(false);
+
+    int length = 0;
+    double sampleRate = 0.;
+    double startTime = 0.;
+    get<void(int*, double*, double*)>("GetAudioBufferTimingInfo")(&length, &sampleRate, &startTime);
+    EXPECT_EQ(length, 480);
+    EXPECT_EQ(sampleRate, 48000.);
+    EXPECT_GT(startTime, 0.);
 }
 
 TEST_F(ApiTest, ModesAndQuantumRoundTrip)

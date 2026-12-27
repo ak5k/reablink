@@ -425,8 +425,9 @@ static int Fakeplugin_register(const char* name, void* pointer)
     return 1;
 }
 
-static int FakeAudio_RegHardwareHook(bool isAdd, audio_hook_register_t*)
+static int FakeAudio_RegHardwareHook(bool isAdd, audio_hook_register_t* hook)
 {
+    fakeReaper.audioHook = hook;
     fakeReaper.audioHookCount += isAdd ? 1 : -1;
     return 1;
 }

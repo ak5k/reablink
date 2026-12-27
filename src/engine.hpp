@@ -16,6 +16,8 @@ struct TickInput
     std::chrono::microseconds now;
     std::chrono::microseconds hostTime; // when the next audio buffer is heard
     double bufferTime;                  // length of one audio buffer in seconds
+    double playPosition;                // of the next audio buffer, in seconds
+    bool isPlayPositionCurrent;         // false when playPosition may belong to another buffer
     int numPeers;
 };
 
