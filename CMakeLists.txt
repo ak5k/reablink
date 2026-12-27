@@ -1,5 +1,20 @@
 cmake_minimum_required(VERSION 3.15)
-project(reablink VERSION 0.5.3 LANGUAGES C CXX)
+
+find_package(Git REQUIRED)
+execute_process(
+    COMMAND ${GIT_EXECUTABLE} describe --tags --abbrev=0 --match "v[0-9]*"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE GIT_VERSION_TAG
+    ERROR_QUIET
+)
+if(GIT_VERSION_TAG MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
+  set(GIT_VERSION ${CMAKE_MATCH_1})
+else()
+  # A shallow clone or a source archive has no tags.
+  set(GIT_VERSION 0.0.0)
+endif()
+
+project(reablink VERSION ${GIT_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,26 +22,21 @@ set(CMAKE_CXX_VISIBILITY_PRESET "hidden")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# path for external 3rd party library dependencies 
 include(FetchContent)
-set(PROJECT_LIB_DIR ${PROJECT_SOURCE_DIR}/lib)
 
 FetchContent_Declare(link
     GIT_REPOSITORY "https://github.com/Ableton/link"
-    GIT_TAG        "origin/master"
-    SOURCE_DIR     "${PROJECT_LIB_DIR}/link"
+    GIT_TAG        "Link-3.1.5"
 )
 
 FetchContent_Declare(WDL
     GIT_REPOSITORY https://github.com/justinfrankel/WDL
     GIT_TAG        "origin/main" # or specify a tag or branch here
-    SOURCE_DIR     "${PROJECT_LIB_DIR}/WDL"
     )
 
 FetchContent_Declare(reaper-sdk
     GIT_REPOSITORY https://github.com/justinfrankel/reaper-sdk
     GIT_TAG        "origin/main" # or specify a tag or branch here
-    SOURCE_DIR     "${PROJECT_LIB_DIR}/reaper-sdk"
     )
 
 FetchContent_Populate(link)
@@ -36,9 +46,9 @@ FetchContent_MakeAvailable(WDL reaper-sdk)
 execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
             # source
-            "${PROJECT_LIB_DIR}/WDL/WDL"
+            "${wdl_SOURCE_DIR}/WDL"
             # target
-            "${PROJECT_LIB_DIR}/reaper-sdk/WDL"
+            "${reaper-sdk_SOURCE_DIR}/WDL"
 )
 
 if(DEFINED ENV{VCPKG_ROOT} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
@@ -50,13 +60,8 @@ if(DEFINED ENV{VCPKG_DEFAULT_TRIPLET} AND NOT DEFINED VCPKG_TARGET_TRIPLET)
   set(VCPKG_TARGET_TRIPLET "$ENV{VCPKG_DEFAULT_TRIPLET}" CACHE STRING "")
 endif()
 
-FILE(GLOB header_paths 
-    ${PROJECT_LIB_DIR}/*/include
-    ${PROJECT_LIB_DIR}/*/sdk
-    )
-
 add_library(reaper-sdk IMPORTED INTERFACE)
-target_include_directories(reaper-sdk INTERFACE ${header_paths})
+target_include_directories(reaper-sdk INTERFACE ${reaper-sdk_SOURCE_DIR}/sdk)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -96,12 +101,12 @@ add_library(${PROJECT_NAME} SHARED)
 add_subdirectory(src)
 target_link_libraries(${PROJECT_NAME} PRIVATE reaper-sdk)
 
-include(${PROJECT_LIB_DIR}/link/AbletonLinkConfig.cmake)
+include(${link_SOURCE_DIR}/AbletonLinkConfig.cmake)
 target_link_libraries(${PROJECT_NAME} PRIVATE Ableton::Link)
 
-if(DEFINED ENV{APPVEYOR})
-    set(CMAKE_PROJECT_VERSION_TWEAK $ENV{BUILD_NUMBER})
-    set(CMAKE_PROJECT_VERSION_COMMIT $ENV{GIT_COMMIT})
+if(DEFINED ENV{GITHUB_ACTIONS})
+    set(CMAKE_PROJECT_VERSION_TWEAK $ENV{GITHUB_RUN_NUMBER})
+    set(CMAKE_PROJECT_VERSION_COMMIT $ENV{GITHUB_SHA})
 else()
     set(CMAKE_PROJECT_VERSION_TWEAK -1)
     set(CMAKE_PROJECT_VERSION_COMMIT a)
