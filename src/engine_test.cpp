@@ -2,6 +2,7 @@
 
 #include "testing/fake_reaper.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <memory>
@@ -58,7 +59,7 @@ protected:
         {
             now += std::chrono::microseconds(12000);
             AdvancePlayback(TICK);
-            double position = fakeReaper.nextBlockPosition + positionError;
+            double position = fakeReaper.nextBlockPosition + positionError + positionNoise;
             TickInput input = {now, now, BUFFER, position, positionError == 0., numPeers};
             sessionChanged = Tick(&engine, input, session.get());
         }
@@ -70,12 +71,23 @@ protected:
         run(1);
     }
 
+    // Puppet in a playing session, with REAPER ahead of it by offset seconds
+    void followPlaying(double offset)
+    {
+        connect(1);
+        session->setIsPlaying(true, now);
+        fakeReaper.playState = 1;
+        fakeReaper.playPosition = 2. + offset;
+        engine.setPuppet(true);
+    }
+
     Engine engine;
     std::unique_ptr<SessionState> session;
     std::chrono::microseconds now{0};
     int numPeers{0};
     bool sessionChanged{false}; // by the last tick
-    double positionError{0.};   // of a position read while REAPER processes a buffer
+    double positionNoise{0.};
+    double positionError{0.}; // of a position read while REAPER processes a buffer
 };
 
 TEST_F(EngineTest, LocalPlaybackStartsTheSession)
@@ -375,6 +387,20 @@ TEST_F(EngineTest, SlowPreparationDoesNotDelayTheLaunch)
     EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, 3 * TICK + 0.04 + BUFFER, 1e-4);
 }
 
+TEST_F(EngineTest, UsersPlayRateDoesNotDisturbTheCountIn)
+{
+    fakeReaper.playRate = 1.05;
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(175); // just after landing
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(std::fmod(fakeReaper.playPosition * 2., 4.), session->phaseAtTime(now, 4.), 0.01);
+    session->setIsPlaying(false, now);
+    run(1);
+    EXPECT_EQ(fakeReaper.playRate, 1.05);
+}
+
 TEST_F(EngineTest, StoppingBeforeThePreparedLaunchCleansUp)
 {
     connect(1);
@@ -531,22 +557,88 @@ TEST_F(EngineTest, QuantizedLaunchWorksWithoutTracks)
     EXPECT_TRUE(fakeReaper.items.empty());
 }
 
-TEST_F(EngineTest, PuppetNudgesThePlayRateAndRestoresIt)
+TEST_F(EngineTest, PuppetRestoresTheUsersPlayRate)
 {
-    connect(1);
     fakeReaper.playRate = 1.25;
-    session->setIsPlaying(true, now);
-    fakeReaper.playState = 1; // at the user's rate it runs ahead until the first correction
-    engine.setPuppet(true);
+    followPlaying(0.1);
     run(100);
     EXPECT_LT(fakeReaper.playRate, 1.);
-    EXPECT_GT(fakeReaper.playRate, 0.98);
-    run(3000);
-    EXPECT_EQ(fakeReaper.playRate, 1.);
-    EXPECT_NEAR(engine.timelineOffset(), 0., 0.002);
     session->setIsPlaying(false, now);
     run(1);
     EXPECT_EQ(fakeReaper.playRate, 1.25);
+}
+
+TEST_F(EngineTest, OneCorrectionRemovesTheOffset)
+{
+    followPlaying(-0.05);
+    run(450); // 5.4 s
+    EXPECT_EQ(fakeReaper.playRate, 1.);
+    EXPECT_EQ(fakeReaper.playRateChangeCount, 2);
+    run(50);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+}
+
+TEST_F(EngineTest, SmallOffsetGetsAGentleCorrection)
+{
+    followPlaying(0.005);
+    double lowest = 1.;
+    for (int i = 0; i < 250; i++)
+    {
+        run(1);
+        lowest = std::min(lowest, fakeReaper.playRate);
+    }
+    EXPECT_LT(lowest, 1.);
+    EXPECT_GT(lowest, 0.997);
+    EXPECT_EQ(fakeReaper.playRateChangeCount, 2);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+}
+
+TEST_F(EngineTest, TinyOffsetIsLeftAlone)
+{
+    followPlaying(0.0015);
+    run(300);
+    EXPECT_EQ(fakeReaper.playRateChangeCount, 0);
+}
+
+TEST_F(EngineTest, HighOutputLatencyDoesNotPreventCorrections)
+{
+    fakeReaper.outputLatency = 0.04;
+    followPlaying(0.02);
+    run(300);
+    EXPECT_EQ(fakeReaper.playRate, 1.);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+}
+
+TEST_F(EngineTest, SingleOutlierIsNotCorrected)
+{
+    followPlaying(0.);
+    run(40);
+    positionNoise = 0.03;
+    run(1);
+    positionNoise = 0.;
+    run(100);
+    EXPECT_EQ(fakeReaper.playRateChangeCount, 0);
+}
+
+TEST_F(EngineTest, JumpDuringACorrectionReplansIt)
+{
+    followPlaying(0.2); // 17 s of correction
+    run(100);
+    EXPECT_LT(fakeReaper.playRate, 1.);
+    session->forceBeatAtTime(fakeReaper.nextBlockPosition * 2., now, 4.);
+    run(200);
+    EXPECT_EQ(fakeReaper.playRate, 1.);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 0.002);
+}
+
+TEST_F(EngineTest, HighOutputLatencyDoesNotStopMaster)
+{
+    fakeReaper.outputLatency = 0.04;
+    engine.setMaster(true);
+    followPlaying(0.02);
+    run(50);
+    EXPECT_EQ(fakeReaper.playRateChangeCount, 0);
+    EXPECT_NEAR(session->phaseAtTime(now, 4.), std::fmod(fakeReaper.playPosition * 2., 4.), 1e-3);
 }
 
 TEST_F(EngineTest, MasterMovesTheSessionInstead)
@@ -704,9 +796,9 @@ TEST_F(EngineTest, TimelineOffsetIsSteadyAcrossTheBeat)
     fakeReaper.playPosition = 0.2; // 0.4 beats ahead
     engine.setPuppet(true);
     run(1);
-    for (int i = 0; i < 60; i++) // nudging starts after 1.666 beats
+    for (int i = 0; i < 60; i++)
     {
         run(1);
-        EXPECT_NEAR(engine.timelineOffset(), 0.2, 0.002);
+        EXPECT_NEAR(engine.timelineOffset(), 0.2, 0.01); // slowly corrected meanwhile
     }
 }

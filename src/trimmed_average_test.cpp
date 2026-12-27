@@ -35,6 +35,7 @@ TEST(TrimmedAverageTest, ClearForgetsEverything)
     average.add(5.);
     average.add(5.);
     average.clear();
+    EXPECT_EQ(average.count(), 0);
     average.add(1.);
     EXPECT_EQ(average.average(), 1.);
 }

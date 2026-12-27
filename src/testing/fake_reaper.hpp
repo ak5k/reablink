@@ -45,6 +45,8 @@ struct FakeReaper
     double cursor = 0.;
     double startDelay = 0.; // until the first buffer that begins after OnPlayButton
     double playRate = 1.;
+    int playRateChangeCount = 0;
+    double outputLatency = 0.;
     double length = 0.;
     bool repeat = false;
     double loopStart = 0.;

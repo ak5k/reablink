@@ -11,6 +11,7 @@ public:
     TrimmedAverage(int maxCount);
     void add(double value);
     double average();
+    int count() const;
     void clear();
 
 private:

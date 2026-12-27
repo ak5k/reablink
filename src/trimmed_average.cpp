@@ -36,6 +36,11 @@ double TrimmedAverage::average()
     return sum / (count - 2 * quarter);
 }
 
+int TrimmedAverage::count() const
+{
+    return (int)mValues.size();
+}
+
 void TrimmedAverage::clear()
 {
     mValues.clear();

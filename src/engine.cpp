@@ -14,13 +14,21 @@
 #define TEMPO_TOLERANCE       1e-6 // BPM
 #define LINK_MIN_TEMPO        20.
 #define LINK_MAX_TEMPO        999.
-#define MARKER_TIME_TOLERANCE 1e-3         // seconds
-#define BEAT_TOLERANCE        1e-6         // beats
-#define PLAY_RATE_STEP        1.0116194403 // 20 cents
-#define TRANSPORT_START_TIME  0.003        // seconds that OnPlayButton takes, as measured in REAPER 7.86
-#define MIN_COUNT_IN_TIME     0.1          // seconds, a few ticks
-#define PHASE_AVERAGE_COUNT   8
-#define FRAME_AVERAGE_COUNT   64 // sorted every tick, so keep it short
+#define MARKER_TIME_TOLERANCE 1e-3  // seconds
+#define BEAT_TOLERANCE        1e-6  // beats
+#define TRANSPORT_START_TIME  0.003 // seconds that OnPlayButton takes, as measured in REAPER 7.86
+#define MIN_COUNT_IN_TIME     0.1   // seconds, a few ticks
+
+// Phase correction
+#define PHASE_AVERAGE_COUNT 32 // ticks, half a second
+#define MIN_FOLLOW_SAMPLES  16
+#define MIN_LEAD_SAMPLES    4
+#define PHASE_TOLERANCE     0.002  // seconds
+#define JUMP_TOLERANCE      0.004  // seconds
+#define JUMP_SAMPLES        3      // in a row, so a single outlier is not a jump
+#define CORRECTION_TIME     2.     // seconds, longer when the rate reaches its limit
+#define MAX_RATE_CORRECTION 0.0116 // 20 cents
+
 #define TIMELINE_UPDATE_TICKS 12
 
 namespace reablink
@@ -189,7 +197,6 @@ static bool IsInLastLoopBeat(double time)
 
 Engine::Engine()
     : mPhaseOffsets(PHASE_AVERAGE_COUNT)
-    , mFrameTimes(FRAME_AVERAGE_COUNT)
 {
 }
 
@@ -274,8 +281,6 @@ void Engine::release()
     mStopRequested = false;
     mFollowSessionTempo = false;
     mRequestedTempo = 0.;
-    mPreviousTick = std::chrono::microseconds(0);
-    mFrameTimes.clear();
 }
 
 void Engine::forgetProject()
@@ -304,8 +309,6 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
         mProject = project;
     }
 
-    double frameTime = measureFrameTime(input.now);
-
     if (mStartRequested.exchange(false))
         session->setIsPlaying(true, input.hostTime);
     if (mStopRequested.exchange(false))
@@ -331,7 +334,7 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
         updateQuantum(GetActiveTempo(GetHostPosition()));
     syncTempo(input, tempoRequested, session);
     if (mPlaying)
-        syncPhase(input, frameTime, session);
+        syncPhase(input, session);
 
     mTickCount++;
     if (mTempoMapChanged && mTickCount % TIMELINE_UPDATE_TICKS == 0)
@@ -339,14 +342,6 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
         UpdateTimeline();
         mTempoMapChanged = false;
     }
-}
-
-double Engine::measureFrameTime(std::chrono::microseconds now)
-{
-    if (mPreviousTick.count() > 0)
-        mFrameTimes.add((now - mPreviousTick).count() / 1.0e6);
-    mPreviousTick = now;
-    return mFrameTimes.average();
 }
 
 void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState* session)
@@ -403,6 +398,7 @@ void Engine::beginPlaying()
     mJumpOffset = 0.;
     mLandOffset = 0.;
     mPhaseOffsets.clear();
+    mUnexpectedSamples = 0;
 }
 
 void Engine::finishPlaying()
@@ -486,6 +482,8 @@ void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* s
     if (remainingTime < MIN_COUNT_IN_TIME && mPrerollQuantum * mPrerollBeatTime > 2. * MIN_COUNT_IN_TIME)
         return; // too late to queue the jump, so start with the next quantum
 
+    if (!mMaster && Master_GetPlayRate(nullptr) != 1.)
+        setPlayRate(1.); // the count-in runs at the session's speed
     SetEditCurPos(mPrerollStart + elapsedTime + mLaunchOffset, false, false);
     startTransport();
     mLaunchStage = LAUNCH_STARTED;
@@ -594,7 +592,7 @@ void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Lin
     mTempoKnown = true;
 }
 
-void Engine::syncPhase(const TickInput& input, double frameTime, ableton::Link::SessionState* session)
+void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* session)
 {
     // Right after a start, the tick's position can still be the previous playback's.
     if (!input.isPlayPositionCurrent || input.playPosition == mStalePlayPosition)
@@ -631,47 +629,87 @@ void Engine::syncPhase(const TickInput& input, double frameTime, ableton::Link::
 
     double hostPhase = std::fmod(beat - mLandOffset + mJumpOffset, 1.);
     double sessionPhase = session->phaseAtTime(input.hostTime, beatLength) / beatLength;
-    double beatTime = 60. / session->tempo() * beatLength;
     double phaseOffset = hostPhase - sessionPhase;
     phaseOffset -= std::round(phaseOffset); // the shorter way round the beat
-    mPhaseOffsets.add(phaseOffset * beatTime);
-    double offset = mPhaseOffsets.average();
-    mTimelineOffset = offset;
+    double sample = phaseOffset * 60. / session->tempo() * beatLength;
 
-    double latency = GetOutputLatency();
-    double tolerance = std::max(frameTime, latency);
-    if (latency <= 3. * input.bufferTime)
-        tolerance /= 8.;
+    if (jumped || isJump(sample, input.now))
+        restartMeasurement();
+    mPhaseOffsets.add(sample);
+    mTimelineOffset = mPhaseOffsets.average();
+    if (mLaunchStage != LAUNCH_NONE)
+        return;
 
     if (mMaster || input.numPeers == 0)
+        leadPhase(quarterNotes, input, session);
+    else if (GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0)
+        followPhase(input);
+}
+
+double Engine::expectedPhaseOffset(std::chrono::microseconds now)
+{
+    if (!mCorrecting)
+        return mPhaseOffsets.average();
+    double elapsed = (now - mCorrectionStart).count() / 1.0e6;
+    return mCorrectionOffset + mRateCorrection * elapsed;
+}
+
+// The session or REAPER moved, so earlier samples and a running correction no longer apply.
+bool Engine::isJump(double sample, std::chrono::microseconds now)
+{
+    if (mPhaseOffsets.count() > 0 && Differs(sample, expectedPhaseOffset(now), JUMP_TOLERANCE))
+        mUnexpectedSamples++;
+    else
+        mUnexpectedSamples = 0;
+    return mUnexpectedSamples >= JUMP_SAMPLES;
+}
+
+void Engine::restartMeasurement()
+{
+    mPhaseOffsets.clear();
+    mUnexpectedSamples = 0;
+    if (mCorrecting)
+        setPlayRate(1.);
+    mCorrecting = false;
+}
+
+void Engine::leadPhase(double quarterNotes, const TickInput& input, ableton::Link::SessionState* session)
+{
+    if (mCorrecting) // Master was turned on meanwhile
+        restartMeasurement();
+    if (mPhaseOffsets.count() < MIN_LEAD_SAMPLES || std::fabs(mTimelineOffset) <= PHASE_TOLERANCE)
+        return;
+    session->forceBeatAtTime(quarterNotes, input.hostTime, mQuantum);
+    restartMeasurement();
+}
+
+// REAPER applies a play rate exactly and from the next buffer on, so the rate and the time that
+// remove an offset can be calculated: measure at rate 1, correct, then measure again.
+void Engine::followPhase(const TickInput& input)
+{
+    if (mCorrecting)
     {
-        mCorrecting = false;
-        if (mLaunchStage == LAUNCH_NONE && std::fabs(offset) > tolerance)
-            session->forceBeatAtTime(quarterNotes, input.hostTime, mQuantum);
+        if (input.now >= mCorrectionEnd)
+            restartMeasurement();
         return;
     }
+    if (Master_GetPlayRate(nullptr) != 1.)
+    {
+        setPlayRate(1.);
+        restartMeasurement();
+        return;
+    }
+    double offset = mTimelineOffset;
+    if (mPhaseOffsets.count() < MIN_FOLLOW_SAMPLES || std::fabs(offset) <= PHASE_TOLERANCE)
+        return;
 
-    if (mCorrecting) // go on until well inside the tolerance, so the play rate doesn't flutter
-        tolerance /= 2.;
-    double playRate = Master_GetPlayRate(nullptr);
-    if (std::fabs(offset) < tolerance)
-    {
-        mCorrecting = false;
-        if (playRate != 1.)
-            setPlayRate(1.);
-    }
-    else if (
-        (sessionBeat < 0. || sessionBeat > 1.666)
-        && mLaunchStage != LAUNCH_STARTED
-        && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0
-    )
-    {
-        mCorrecting = true;
-        if (offset > 0. && playRate >= 1.)
-            setPlayRate(1. / PLAY_RATE_STEP);
-        else if (offset < 0. && playRate <= 1.)
-            setPlayRate(PLAY_RATE_STEP);
-    }
+    double correction = std::min(std::fabs(offset) / CORRECTION_TIME, MAX_RATE_CORRECTION);
+    mRateCorrection = offset > 0. ? -correction : correction;
+    mCorrectionOffset = offset;
+    mCorrectionStart = input.now;
+    mCorrectionEnd = input.now + std::chrono::microseconds(llround(std::fabs(offset) / correction * 1.0e6));
+    mCorrecting = true;
+    setPlayRate(1. + mRateCorrection);
 }
 
 void Engine::setPlayRate(double rate)

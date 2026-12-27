@@ -170,6 +170,7 @@ static double FakeMaster_GetPlayRate(ReaProject*)
 static void FakeCSurf_OnPlayRateChange(double rate)
 {
     fakeReaper.playRate = rate;
+    fakeReaper.playRateChangeCount++;
 }
 
 static double FakeMaster_GetTempo()
@@ -438,7 +439,7 @@ static int FakeGetToggleCommandState(int)
 
 static double FakeGetOutputLatency()
 {
-    return 0.;
+    return fakeReaper.outputLatency;
 }
 
 static void FakePreventUIRefresh(int)

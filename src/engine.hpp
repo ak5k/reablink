@@ -88,9 +88,13 @@ private:
     void updateQuantum(const ActiveTempo& tempo);
     void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session);
     void syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session);
-    void syncPhase(const TickInput& input, double frameTime, ableton::Link::SessionState* session);
+    void syncPhase(const TickInput& input, ableton::Link::SessionState* session);
+    void leadPhase(double quarterNotes, const TickInput& input, ableton::Link::SessionState* session);
+    void followPhase(const TickInput& input);
+    double expectedPhaseOffset(std::chrono::microseconds now);
+    bool isJump(double sample, std::chrono::microseconds now);
+    void restartMeasurement();
     void setPlayRate(double rate);
-    double measureFrameTime(std::chrono::microseconds now);
 
     std::atomic<bool> mMaster{false};
     std::atomic<bool> mPuppet{false};
@@ -137,10 +141,13 @@ private:
     bool mCorrecting{false};
     bool mPlayRateChanged{false};
     double mUserPlayRate{1.};
-    TrimmedAverage mPhaseOffsets;
+    TrimmedAverage mPhaseOffsets; // seconds that REAPER is ahead of the session
+    int mUnexpectedSamples{0};
+    double mCorrectionOffset{0.}; // at the start of the correction
+    double mRateCorrection{0.};
+    std::chrono::microseconds mCorrectionStart{0};
+    std::chrono::microseconds mCorrectionEnd{0};
 
-    std::chrono::microseconds mPreviousTick{0};
-    TrimmedAverage mFrameTimes;
     int mTickCount{0};
 };
 } // namespace reablink
