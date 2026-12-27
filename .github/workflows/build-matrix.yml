@@ -1,0 +1,104 @@
+name: Build Matrix Reusable
+
+on:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        description: Optional git ref to checkout
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            arch: x86_64
+          - name: linux-i686
+            os: ubuntu-latest
+            arch: i686
+            cross_compiler: g++-multilib
+            toolchain_prefix: i386-linux-gnu
+          - name: linux-armv7l
+            os: ubuntu-latest
+            arch: armv7l
+            cross_compiler: g++-arm-linux-gnueabihf
+            toolchain_prefix: arm-linux-gnueabihf
+          - name: linux-aarch64
+            os: ubuntu-26.04-arm
+            arch: aarch64
+          - name: windows-x64
+            os: windows-latest
+            arch: x64
+            cmake_args: -A x64
+          - name: windows-x86
+            os: windows-latest
+            arch: x86
+            cmake_args: -A Win32
+          - name: windows-arm64ec
+            os: windows-11-arm
+            arch: arm64ec
+            cmake_args: -A ARM64EC
+          - name: macos-x86_64
+            os: macos-latest
+            arch: x86_64
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          - name: macos-arm64
+            os: macos-latest
+            arch: arm64
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+    env:
+      # cmake/linux-cross.cmake reads both.
+      ARCH: ${{ matrix.arch }}
+      TOOLCHAIN_PREFIX: ${{ matrix.toolchain_prefix }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref }}
+          # CMake reads the version from the tags.
+          fetch-depth: 0
+
+      - name: Cache CMake deps
+        uses: actions/cache@v6
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake') }}
+
+      - name: Setup Linux cross compiler
+        if: matrix.cross_compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "${{ matrix.cross_compiler }}"
+
+      - name: Configure
+        run: >-
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          ${{ matrix.cmake_args }}
+          ${{ matrix.cross_compiler && format('-DCMAKE_TOOLCHAIN_FILE={0}/cmake/linux-cross.cmake', github.workspace) || '' }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            build/reaper_*.so
+            build/reaper_*.dylib
+            build/Release/reaper_*.dll
+          if-no-files-found: error
