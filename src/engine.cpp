@@ -6,7 +6,7 @@
 
 #include "engine.hpp"
 
-#include "rolling_average.hpp"
+#include "trimmed_average.hpp"
 #include "global_vars.hpp"
 
 #include <WDL/wdltypes.h>
@@ -186,7 +186,7 @@ double GetFrameTime()
     // auto frame_time = 0.;
     auto now = std::chrono::high_resolution_clock::now();
     auto now_double = std::chrono::duration<double>(now.time_since_epoch()).count();
-    static RollingAverage frame_time_avg(512);
+    static TrimmedAverage frame_time_avg(512);
     frame_time_avg.add(now_double - time0);
     time0 = now_double;
     return frame_time_avg.average();
@@ -483,7 +483,7 @@ void AudioEngine::audioCallback(const std::chrono::microseconds hostTime, const 
         auto link_phase_time = fmod(link_phase_current, 1.0) * 60. / sessionState.tempo();
 
         auto diff = (reaper_phase_time - link_phase_time);
-        static RollingAverage diff_avg(8);
+        static TrimmedAverage diff_avg(8);
         diff_avg.add(diff);
         diff = diff_avg.average();
         g_timeline_offset_reablink = diff;

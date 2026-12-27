@@ -1,11 +1,6 @@
-target_sources(
-    ${PROJECT_NAME}
-    PRIVATE main.cpp api.cpp engine.cpp global_vars.cpp
-)
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "*.cpp")
+list(FILTER SOURCES EXCLUDE REGEX "_test\\.cpp$|/testing/")
+list(REMOVE_ITEM SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp")
 
-if(WIN32)
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        message("SetThreadDescription")
-        set(LINK_WINDOWS_SETTHREADDESCRIPTION 1)
-    endif()
-endif()
+target_sources(${PROJECT_NAME}_lib PRIVATE ${SOURCES})
+target_sources(${PROJECT_NAME} PRIVATE main.cpp)

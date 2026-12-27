@@ -1,0 +1,85 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "binaryDir": "${sourceDir}/build/${presetName}"
+        },
+        {
+            "name": "windows",
+            "inherits": "base",
+            "generator": "Visual Studio 18 2026",
+            "architecture": "x64"
+        },
+        {
+            "name": "macos",
+            "inherits": "base",
+            "generator": "Xcode"
+        },
+        {
+            "name": "linux",
+            "inherits": "base",
+            "generator": "Ninja",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "ci",
+            "inherits": "base",
+            "generator": "Ninja",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "WARNINGS_AS_ERRORS": "ON" }
+        },
+        {
+            "name": "ci-debug",
+            "inherits": "ci",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "sanitizer",
+            "hidden": true,
+            "inherits": "ci-debug",
+            "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
+        },
+        {
+            "name": "asan",
+            "inherits": "sanitizer",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all",
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all"
+            }
+        },
+        {
+            "name": "tsan",
+            "inherits": "sanitizer",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-fsanitize=thread",
+                "CMAKE_CXX_FLAGS": "-fsanitize=thread"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "windows", "configurePreset": "windows", "configuration": "Debug" },
+        { "name": "macos", "configurePreset": "macos", "configuration": "Debug" },
+        { "name": "linux", "configurePreset": "linux" },
+        { "name": "ci", "configurePreset": "ci" },
+        { "name": "ci-debug", "configurePreset": "ci-debug" },
+        { "name": "asan", "configurePreset": "asan" },
+        { "name": "tsan", "configurePreset": "tsan" }
+    ],
+    "testPresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "output": { "outputOnFailure": true },
+            "execution": { "noTestsAction": "error" }
+        },
+        { "name": "windows", "inherits": "base", "configurePreset": "windows", "configuration": "Debug" },
+        { "name": "macos", "inherits": "base", "configurePreset": "macos", "configuration": "Debug" },
+        { "name": "linux", "inherits": "base", "configurePreset": "linux" },
+        { "name": "ci", "inherits": "base", "configurePreset": "ci" },
+        { "name": "ci-debug", "inherits": "base", "configurePreset": "ci-debug" },
+        { "name": "asan", "inherits": "base", "configurePreset": "asan" },
+        { "name": "tsan", "inherits": "base", "configurePreset": "tsan" }
+    ]
+}
