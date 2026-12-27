@@ -2,99 +2,148 @@
 
 #include "config.h"
 #include "engine.hpp"
-#include "global_vars.hpp"
 #include "reascript_vararg.hpp"
 
 #include <WDL/wdltypes.h>
+#include <ableton/Link.hpp>
 #include <atomic>
+#include <cmath>
+#include <mutex>
 #include <reaper_plugin_functions.h>
 #include <stdio.h>
+#include <string>
+
+#define TICK_INTERVAL 12 // ms
 
 namespace reablink
 {
-using namespace ableton;
-
-struct LinkSession
+// REAPER's action IDs
+enum TransportCommand
 {
-    std::atomic<bool> running = true;
-    ableton::Link link = ableton::Link(Master_GetTempo());
-    // ableton::linkaudio::AudioPlatform audioPlatform =
-    //   ableton::linkaudio::AudioPlatform(link);
-    AudioPlatform audioPlatform = AudioPlatform(link);
-
-    LinkSession& operator=(const LinkSession&&) = delete;
-    LinkSession& operator=(const LinkSession&) = delete;
-    LinkSession(const LinkSession&&) = delete;
-    LinkSession(const LinkSession&) = delete;
-
-    // singleton
-    static LinkSession& getInstance()
-    {
-        static LinkSession* instance = new LinkSession(); // NOLINT
-        return *instance;
-    }
-
-    static void TempoCallback(double bpm)
-    {
-        if (getInstance().audioPlatform.mEngine.getPuppet())
-            getInstance().audioPlatform.mEngine.setTempo(bpm);
-    }
-
-    // register on REAPER timer
-    static void audioCallback()
-    {
-        getInstance().audioPlatform.mEngine.audioCallback(
-            std::chrono::microseconds(llround(
-                ( //
-                    g_abuf_time + GetOutputLatency() + g_abuf_len / g_abuf_srate
-                )
-                * 1.0e6
-            )),
-            g_abuf_len
-        );
-    }
-
-private:
-    LinkSession()
-    {
-        this->link.setTempoCallback(TempoCallback);
-    }
+    COMMAND_PLAY = 1007,
+    COMMAND_PAUSE = 1008,
+    COMMAND_STOP = 1016,
+    COMMAND_PLAY_STOP = 40044,
+    COMMAND_PLAY_PAUSE = 40073,
+    COMMAND_TEMPO_UP_1_BPM = 41129,
+    COMMAND_TEMPO_DOWN_1_BPM = 41130,
+    COMMAND_TEMPO_UP_10_PERCENT = 41131,
+    COMMAND_TEMPO_DOWN_10_PERCENT = 41132,
+    COMMAND_TEMPO_DOUBLE = 41133,
+    COMMAND_TEMPO_HALF = 41134,
+    COMMAND_TEMPO_UP_10_BPM = 41135,
+    COMMAND_TEMPO_DOWN_10_BPM = 41136,
+    COMMAND_TEMPO_UP_TENTH_BPM = 41137,
+    COMMAND_TEMPO_DOWN_TENTH_BPM = 41138,
 };
 
-UINT_PTR timerId;
+class LinkSession
+{
+public:
+    LinkSession()
+        : link(Master_GetTempo())
+    {
+    }
 
-void CALLBACK timerTick(HWND hwnd, UINT msg, UINT_PTR timerIdIn, DWORD time)
+    ableton::Link link;
+    Engine engine;
+};
+
+// Created on first use, so an unused ReaBlink starts no threads.
+static std::atomic<LinkSession*> linkSession{nullptr};
+static std::mutex linkSessionGuard;
+
+static bool isRunning{false};
+static bool isCapturingCommands{false};
+static UINT_PTR timerId{0};
+
+// Written by the audio thread
+static std::atomic<int> bufferLength{0};
+static std::atomic<double> bufferSampleRate{0.};
+static std::atomic<double> bufferStartTime{0.};
+
+static const ableton::Link::Clock audioClock;
+
+static LinkSession* GetLinkSession()
+{
+    LinkSession* session = linkSession;
+    if (session)
+        return session;
+    std::lock_guard<std::mutex> lock(linkSessionGuard);
+    if (!linkSession)
+        linkSession = new LinkSession();
+    return linkSession;
+}
+
+static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
 {
     (void)hwnd;
-    (void)msg;
+    (void)message;
     (void)time;
-    if (timerIdIn == timerId)
-        LinkSession::getInstance().audioCallback();
+    // Without an audio device there is no buffer to schedule.
+    if (id != timerId || bufferSampleRate <= 0. || bufferLength <= 0)
+        return;
+
+    LinkSession* session = GetLinkSession();
+    TickInput input = {};
+    input.now = session->link.clock().micros();
+    input.bufferTime = bufferLength / bufferSampleRate;
+    input.hostTime =
+        std::chrono::microseconds(llround((bufferStartTime + GetOutputLatency() + input.bufferTime) * 1.0e6));
+    input.numPeers = (int)session->link.numPeers();
+
+    ableton::Link::SessionState state = session->link.captureAppSessionState();
+    session->engine.tick(input, &state);
+    session->link.commitAppSessionState(state);
 }
 
-static void OnAudioBuffer(bool isPost, int len, double srate, struct audio_hook_register_t* reg)
+static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook_register_t* hook)
 {
-    static const auto& clock = LinkSession::getInstance().link.clock();
-    if (!isPost)
-    {
-        g_abuf_len = len;
-        g_abuf_srate = srate;
-        g_abuf_time = (double)clock.micros().count() / 1.0e6;
-    }
-    (void)reg;
+    (void)hook;
+    if (isPost)
+        return;
+    bufferLength = length;
+    bufferSampleRate = sampleRate;
+    bufferStartTime = audioClock.micros().count() / 1.0e6;
 }
 
-LinkSession* link_session{nullptr};
-bool isLinkRunning{false};
-bool reaper_shutdown{false};
-std::mutex m;
+static audio_hook_register_t audioHook{OnAudioBuffer, nullptr, nullptr, 0, 0, nullptr};
 
-std::chrono::microseconds doubleToMicros(double time)
+static bool
+ProcessExtensionLine(const char* line, ProjectStateContext* context, bool isUndo, project_config_extension_t* extension)
+{
+    (void)line;
+    (void)context;
+    (void)isUndo;
+    (void)extension;
+    return false;
+}
+
+static void SaveExtensionConfig(ProjectStateContext* context, bool isUndo, project_config_extension_t* extension)
+{
+    (void)context;
+    (void)isUndo;
+    (void)extension;
+}
+
+// REAPER also calls this for a new project.
+static void BeginLoadProjectState(bool isUndo, project_config_extension_t* extension)
+{
+    (void)extension;
+    LinkSession* session = linkSession;
+    if (!isUndo && session)
+        session->engine.forgetProject();
+}
+
+static project_config_extension_t
+    projectExtension{ProcessExtensionLine, SaveExtensionConfig, BeginLoadProjectState, nullptr};
+
+static std::chrono::microseconds DoubleToMicros(double time)
 {
     return std::chrono::microseconds(llround(time * 1.0e6));
 }
 
-double microsToDouble(std::chrono::microseconds time)
+static double MicrosToDouble(std::chrono::microseconds time)
 {
     return std::chrono::duration<double>(time).count();
 }
@@ -103,10 +152,9 @@ double microsToDouble(std::chrono::microseconds time)
  *  Thread-safe: yes
  *  Realtime-safe: yes
  */
-// NOLINTNEXTLINE
 double GetTimelineOffset()
 {
-    return g_timeline_offset_reablink;
+    return GetLinkSession()->engine.timelineOffset();
 }
 
 const char* defstring_GetTimelineOffset =
@@ -118,12 +166,11 @@ const char* defstring_GetTimelineOffset =
  *  Thread-safe: yes
  *  Realtime-safe: yes
  */
-// NOLINTNEXTLINE
 void GetAudioBufferTimingInfo(int* lenOut, double* srateOut, double* timeOut)
 {
-    *lenOut = g_abuf_len;
-    *srateOut = g_abuf_srate;
-    *timeOut = g_abuf_time;
+    *lenOut = bufferLength;
+    *srateOut = bufferSampleRate;
+    *timeOut = bufferStartTime;
 }
 
 const char* defstring_GetAudioBufferTimingInfo =
@@ -138,7 +185,7 @@ const char* defstring_GetAudioBufferTimingInfo =
  */
 bool GetEnabled()
 {
-    return LinkSession::getInstance().link.isEnabled();
+    return GetLinkSession()->link.isEnabled();
 }
 
 const char* defstring_GetEnabled =
@@ -146,23 +193,29 @@ const char* defstring_GetEnabled =
     "Is Blink currently enabled?";
 
 /*! @brief Enable/disable Link.
- *  Thread-safe: yes
+ *  Thread-safe: no, main thread only: the timer belongs to the calling thread
  *  Realtime-safe: no
  */
 void SetEnabled(bool enable)
 {
-    static audio_hook_register_t audio_hook{OnAudioBuffer, 0, 0, 0, 0, 0};
-    LinkSession::getInstance().running = enable;
-    LinkSession::getInstance().link.enable(enable);
+    if (enable == isRunning)
+        return;
+    isRunning = enable;
+
+    LinkSession* session = GetLinkSession();
+    session->link.enable(enable);
     if (enable)
     {
-        Audio_RegHardwareHook(true, &audio_hook);
-        timerId = SetTimer(nullptr, 0, 12, &timerTick);
+        Audio_RegHardwareHook(true, &audioHook);
+        timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
     }
     else
     {
-        Audio_RegHardwareHook(false, &audio_hook);
         KillTimer(nullptr, timerId);
+        timerId = 0;
+        Audio_RegHardwareHook(false, &audioHook);
+        bufferSampleRate = 0.;
+        session->engine.release();
     }
 }
 
@@ -178,7 +231,7 @@ const char* defstring_SetEnabled =
  */
 bool GetStartStopSyncEnabled()
 {
-    return LinkSession::getInstance().link.isStartStopSyncEnabled();
+    return GetLinkSession()->link.isStartStopSyncEnabled();
 }
 
 const char* defstring_GetStartStopSyncEnabled =
@@ -191,7 +244,7 @@ const char* defstring_GetStartStopSyncEnabled =
  */
 void SetStartStopSyncEnabled(bool enable)
 {
-    LinkSession::getInstance().link.enableStartStopSync(enable);
+    GetLinkSession()->link.enableStartStopSync(enable);
 }
 
 const char* defstring_SetStartStopSyncEnabled =
@@ -204,7 +257,7 @@ const char* defstring_SetStartStopSyncEnabled =
  */
 int GetNumPeers()
 {
-    return (int)LinkSession::getInstance().link.numPeers();
+    return (int)GetLinkSession()->link.numPeers();
 }
 
 const char* defstring_GetNumPeers =
@@ -222,12 +275,7 @@ const char* defstring_GetNumPeers =
  */
 double GetClockNow()
 {
-    return (double) //
-           LinkSession::getInstance()
-               .link.clock()
-               .micros()
-               .count()
-         / 1.0e6;
+    return GetLinkSession()->link.clock().micros().count() / 1.0e6;
 }
 
 const char* defstring_GetClockNow =
@@ -244,7 +292,7 @@ const char* defstring_GetClockNow =
  */
 double GetTempo()
 {
-    return LinkSession::getInstance().link.captureAppSessionState().tempo();
+    return GetLinkSession()->link.captureAppSessionState().tempo();
 }
 
 const char* defstring_GetTempo =
@@ -257,9 +305,10 @@ const char* defstring_GetTempo =
  */
 void SetTempo(double bpm)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
-    sessionState.setTempo(bpm, LinkSession::getInstance().link.clock().micros());
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
+    sessionState.setTempo(bpm, GetLinkSession()->link.clock().micros());
+    GetLinkSession()->link.commitAppSessionState(sessionState);
+    GetLinkSession()->engine.followSessionTempo();
 }
 
 const char* defstring_SetTempo =
@@ -271,9 +320,10 @@ const char* defstring_SetTempo =
  */
 void SetTempoAtTime(double bpm, double time)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
-    sessionState.setTempo(bpm, doubleToMicros(time));
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
+    sessionState.setTempo(bpm, DoubleToMicros(time));
+    GetLinkSession()->link.commitAppSessionState(sessionState);
+    GetLinkSession()->engine.followSessionTempo();
 }
 
 const char* defstring_SetTempoAtTime =
@@ -294,7 +344,7 @@ const char* defstring_SetTempoAtTime =
  */
 double GetBeatAtTime(double time, double quantum)
 {
-    return LinkSession::getInstance().link.captureAppSessionState().beatAtTime(doubleToMicros(time), quantum);
+    return GetLinkSession()->link.captureAppSessionState().beatAtTime(DoubleToMicros(time), quantum);
 }
 
 const char* defstring_GetBeatAtTime =
@@ -315,7 +365,7 @@ const char* defstring_GetBeatAtTime =
  */
 double GetPhaseAtTime(double time, double quantum)
 {
-    return LinkSession::getInstance().link.captureAppSessionState().phaseAtTime(doubleToMicros(time), quantum);
+    return GetLinkSession()->link.captureAppSessionState().phaseAtTime(DoubleToMicros(time), quantum);
 }
 
 const char* defstring_GetPhaseAtTime =
@@ -332,7 +382,7 @@ const char* defstring_GetPhaseAtTime =
  */
 double GetTimeAtBeat(double beat, double quantum)
 {
-    return microsToDouble(LinkSession::getInstance().link.captureAppSessionState().timeAtBeat(beat, quantum));
+    return MicrosToDouble(GetLinkSession()->link.captureAppSessionState().timeAtBeat(beat, quantum));
 }
 
 const char* defstring_GetTimeAtBeat =
@@ -376,9 +426,9 @@ const char* defstring_GetTimeAtBeat =
  */
 void SetBeatAtTimeRequest(double beat, double time, double quantum)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
-    sessionState.requestBeatAtTime(beat, doubleToMicros(time), quantum);
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
+    sessionState.requestBeatAtTime(beat, DoubleToMicros(time), quantum);
+    GetLinkSession()->link.commitAppSessionState(sessionState);
 }
 
 const char* defstring_SetBeatAtTimeRequest =
@@ -413,9 +463,9 @@ const char* defstring_SetBeatAtTimeRequest =
  */
 void SetBeatAtTimeForce(double beat, double time, double quantum)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
-    sessionState.forceBeatAtTime(beat, doubleToMicros(time), quantum);
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
+    sessionState.forceBeatAtTime(beat, DoubleToMicros(time), quantum);
+    GetLinkSession()->link.commitAppSessionState(sessionState);
 }
 
 const char* defstring_SetBeatAtTimeForce =
@@ -428,9 +478,9 @@ const char* defstring_SetBeatAtTimeForce =
  */
 void SetPlaying(bool playing, double time)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
-    sessionState.setIsPlaying(playing, doubleToMicros(time));
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
+    sessionState.setIsPlaying(playing, DoubleToMicros(time));
+    GetLinkSession()->link.commitAppSessionState(sessionState);
 }
 
 const char* defstring_SetPlaying =
@@ -441,7 +491,7 @@ const char* defstring_SetPlaying =
 /*! @brief: Is transport playing? */
 bool GetPlaying()
 {
-    return LinkSession::getInstance().link.captureAppSessionState().isPlaying();
+    return GetLinkSession()->link.captureAppSessionState().isPlaying();
 }
 
 const char* defstring_GetPlaying =
@@ -452,7 +502,7 @@ const char* defstring_GetPlaying =
  * start/stop occurs */
 double GetTimeForPlaying()
 {
-    return microsToDouble(LinkSession::getInstance().link.captureAppSessionState().timeForIsPlaying());
+    return MicrosToDouble(GetLinkSession()->link.captureAppSessionState().timeForIsPlaying());
 }
 
 const char* defstring_GetTimeForPlaying =
@@ -468,9 +518,9 @@ const char* defstring_GetTimeForPlaying =
  */
 void SetBeatAtStartPlayingTimeRequest(double beat, double quantum)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.requestBeatAtStartPlayingTime(beat, quantum);
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    GetLinkSession()->link.commitAppSessionState(sessionState);
 }
 
 const char* defstring_SetBeatAtStartPlayingTimeRequest =
@@ -488,9 +538,9 @@ const char* defstring_SetBeatAtStartPlayingTimeRequest =
  */
 void SetPlayingAndBeatAtTimeRequest(bool playing, double time, double beat, double quantum)
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
-    sessionState.setIsPlayingAndRequestBeatAtTime(playing, doubleToMicros(time), beat, quantum);
-    LinkSession::getInstance().link.commitAppSessionState(sessionState);
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
+    sessionState.setIsPlayingAndRequestBeatAtTime(playing, DoubleToMicros(time), beat, quantum);
+    GetLinkSession()->link.commitAppSessionState(sessionState);
 }
 
 const char* defstring_SetPlayingAndBeatAtTimeRequest =
@@ -502,22 +552,22 @@ const char* defstring_SetPlayingAndBeatAtTimeRequest =
     "to map given beat to this time in context "
     "of given quantum.";
 
-void startStop()
+void StartStop()
 {
-    auto sessionState = LinkSession::getInstance().link.captureAppSessionState();
+    auto sessionState = GetLinkSession()->link.captureAppSessionState();
     if (sessionState.isPlaying())
-        LinkSession::getInstance().audioPlatform.mEngine.stopPlaying();
+        GetLinkSession()->engine.requestStop();
     else
-        LinkSession::getInstance().audioPlatform.mEngine.startPlaying();
+        GetLinkSession()->engine.requestStart();
 }
 
-const char* defstring_startStop =
+const char* defstring_StartStop =
     "void\0\0\0"
     "Transport start/stop.";
 
 void SetQuantum(double quantum)
 {
-    LinkSession::getInstance().audioPlatform.mEngine.setQuantum(quantum);
+    GetLinkSession()->engine.setQuantum(quantum);
 }
 
 const char* defstring_SetQuantum =
@@ -527,7 +577,7 @@ const char* defstring_SetQuantum =
 
 double GetQuantum()
 {
-    return LinkSession::getInstance().audioPlatform.mEngine.quantum();
+    return GetLinkSession()->engine.quantum();
 }
 
 const char* defstring_GetQuantum =
@@ -536,7 +586,7 @@ const char* defstring_GetQuantum =
 
 void SetLaunchOffset(double offset)
 {
-    g_launch_offset_reablink = offset;
+    GetLinkSession()->engine.setLaunchOffset(offset);
 }
 
 const char* defstring_SetLaunchOffset =
@@ -546,7 +596,7 @@ const char* defstring_SetLaunchOffset =
 
 void SetMaster(bool enable)
 {
-    LinkSession::getInstance().audioPlatform.mEngine.setMaster(enable);
+    GetLinkSession()->engine.setMaster(enable);
 }
 
 const char* defstring_SetMaster =
@@ -561,7 +611,7 @@ const char* defstring_SetMaster =
 
 bool GetMaster()
 {
-    return LinkSession::getInstance().audioPlatform.mEngine.getMaster();
+    return GetLinkSession()->engine.isMaster();
 }
 
 const char* defstring_GetMaster =
@@ -570,9 +620,9 @@ const char* defstring_GetMaster =
 
 void SetPuppet(bool enable, bool* localTempoPushEnabled = nullptr)
 {
-    LinkSession::getInstance().audioPlatform.mEngine.setPuppet(enable);
+    GetLinkSession()->engine.setPuppet(enable);
     auto pushLocalTempo = (localTempoPushEnabled != nullptr) ? *localTempoPushEnabled : true;
-    LinkSession::getInstance().audioPlatform.mEngine.setLocalTempoPushEnabled(pushLocalTempo);
+    GetLinkSession()->engine.setLocalTempoPush(pushLocalTempo);
 }
 
 const char* defstring_SetPuppet =
@@ -591,114 +641,79 @@ const char* defstring_SetPuppet =
 
 bool GetPuppet()
 {
-    return LinkSession::getInstance().audioPlatform.mEngine.getPuppet();
+    return GetLinkSession()->engine.isPuppet();
 }
 
 const char* defstring_GetPuppet =
     "bool\0\0\0"
     "Is Blink Puppet?";
 
-bool runCommand(int command, int flag)
+// Returns true when REAPER should not run the command itself.
+static bool OnCommand(int command, int flag)
 {
     (void)flag;
-    auto res = false;
-    if (GetEnabled())
+    if (!GetEnabled())
+        return false;
+
+    double tempo = GetTempo();
+    switch (command)
     {
-        if (command == 40044)
-        {
-            res = true;
-            startStop();
-        }
-        if (command == 40073)
-        {
-            res = true;
-            startStop();
-        }
-        if (command == 1007)
-        {
-            res = true;
-            startStop();
-        }
-        if (command == 1008)
-        {
-            res = true;
-            startStop();
-        }
-        if (command == 1016)
-        {
-            res = true;
-            LinkSession::getInstance().audioPlatform.mEngine.stopPlaying();
-        }
-        if (command == 41130)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo - 1);
-        }
-        if (command == 41129)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo + 1);
-        }
-        if (command == 41135)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo + 10);
-        }
-        if (command == 41136)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo - 10);
-        }
-        if (command == 41134)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo / 2);
-        }
-        if (command == 41133)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo * 2);
-        }
-        if (command == 41131)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo * 1.1);
-        }
-        if (command == 41132)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo * 0.9);
-        }
-        if (command == 41137)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo + 0.1);
-        }
-        if (command == 41138)
-        {
-            res = true;
-            auto tempo = GetTempo();
-            LinkSession::getInstance().audioPlatform.mEngine.setTempo(tempo - 0.1);
-        }
+    case COMMAND_PLAY:
+        if (GetPlaying()) // REAPER restarts from the edit cursor
+            return false;
+        StartStop();
+        return true;
+    case COMMAND_PLAY_STOP:
+    case COMMAND_PLAY_PAUSE:
+    case COMMAND_PAUSE: // Link has no pause
+        StartStop();
+        return true;
+    case COMMAND_STOP:
+        GetLinkSession()->engine.requestStop();
+        return true;
+    case COMMAND_TEMPO_UP_1_BPM:
+        tempo += 1.;
+        break;
+    case COMMAND_TEMPO_DOWN_1_BPM:
+        tempo -= 1.;
+        break;
+    case COMMAND_TEMPO_UP_10_PERCENT:
+        tempo *= 1.1;
+        break;
+    case COMMAND_TEMPO_DOWN_10_PERCENT:
+        tempo *= 0.9;
+        break;
+    case COMMAND_TEMPO_DOUBLE:
+        tempo *= 2.;
+        break;
+    case COMMAND_TEMPO_HALF:
+        tempo /= 2.;
+        break;
+    case COMMAND_TEMPO_UP_10_BPM:
+        tempo += 10.;
+        break;
+    case COMMAND_TEMPO_DOWN_10_BPM:
+        tempo -= 10.;
+        break;
+    case COMMAND_TEMPO_UP_TENTH_BPM:
+        tempo += 0.1;
+        break;
+    case COMMAND_TEMPO_DOWN_TENTH_BPM:
+        tempo -= 0.1;
+        break;
+    default:
+        return false;
     }
-    return res;
+    GetLinkSession()->engine.requestTempo(tempo);
+    return true;
 }
 
 void SetCaptureTransportCommands(bool enable)
 {
-    if (enable)
-        plugin_register("hookcommand", (void*)runCommand);
-    else
-        plugin_register("-hookcommand", (void*)runCommand);
+    if (enable == isCapturingCommands)
+        return;
+    isCapturingCommands = enable;
+    plugin_register(enable ? "hookcommand" : "-hookcommand", (void*)OnCommand);
 }
 
 const char* defstring_SetCaptureTransportCommands =
@@ -712,193 +727,121 @@ const char* defstring_SetCaptureTransportCommands =
     "between REAPER and Link session transport "
     "and tempos.";
 
-double Blink_GetVersion()
+double GetVersion()
 {
     auto major = PROJECT_VERSION_MAJOR;
     auto minor = PROJECT_VERSION_MINOR;
     return std::stod(std::string(std::to_string(major) + "." + std::to_string(minor)));
 }
 
-const char* defstring_Blink_GetVersion =
+const char* defstring_GetVersion =
     "double\0\0\0"
     "Get Blink version.";
 
-void Init(void* ptr)
+struct ApiFunction
 {
-    auto rec = (reaper_plugin_info_t*)ptr;
+    // Each name starts with "-", which unregisters; one character further it registers.
+    const char* functionName;
+    const char* definitionName;
+    const char* varargName;
+    void* function;
+    void* definition;
+    void* vararg;
+};
 
-    plugin_register("API_Blink_GetTimelineOffset", (void*)GetTimelineOffset);
-    plugin_register("APIdef_Blink_GetTimelineOffset", (void*)defstring_GetTimelineOffset);
-    plugin_register("APIvararg_Blink_GetTimelineOffset", (void*)(&InvokeReaScriptAPI<&GetTimelineOffset>));
+#define API_FUNCTION(name)      \
+    {"-API_Blink_" #name,       \
+     "-APIdef_Blink_" #name,    \
+     "-APIvararg_Blink_" #name, \
+     (void*)name,               \
+     (void*)defstring_##name,   \
+     (void*)&InvokeReaScriptAPI<&name>}
 
-    plugin_register("API_Blink_SetLaunchOffset", (void*)SetLaunchOffset);
-    plugin_register("APIdef_Blink_SetLaunchOffset", (void*)defstring_SetLaunchOffset);
-    plugin_register("APIvararg_Blink_SetLaunchOffset", (void*)(&InvokeReaScriptAPI<&SetLaunchOffset>));
+static const ApiFunction apiFunctions[] = {
+    API_FUNCTION(GetTimelineOffset),
+    API_FUNCTION(SetLaunchOffset),
+    API_FUNCTION(GetAudioBufferTimingInfo),
+    API_FUNCTION(GetVersion),
+    API_FUNCTION(SetEnabled),
+    API_FUNCTION(GetEnabled),
+    API_FUNCTION(GetMaster),
+    API_FUNCTION(SetMaster),
+    API_FUNCTION(GetPuppet),
+    API_FUNCTION(SetPuppet),
+    API_FUNCTION(GetStartStopSyncEnabled),
+    API_FUNCTION(SetStartStopSyncEnabled),
+    API_FUNCTION(GetNumPeers),
+    API_FUNCTION(GetClockNow),
+    API_FUNCTION(GetTempo),
+    API_FUNCTION(GetBeatAtTime),
+    API_FUNCTION(GetPhaseAtTime),
+    API_FUNCTION(GetTimeAtBeat),
+    API_FUNCTION(GetTimeForPlaying),
+    API_FUNCTION(GetPlaying),
+    API_FUNCTION(SetPlaying),
+    API_FUNCTION(StartStop),
+    API_FUNCTION(SetTempo),
+    API_FUNCTION(SetTempoAtTime),
+    API_FUNCTION(SetBeatAtTimeRequest),
+    API_FUNCTION(SetQuantum),
+    API_FUNCTION(GetQuantum),
+    API_FUNCTION(SetBeatAtTimeForce),
+    API_FUNCTION(SetPlayingAndBeatAtTimeRequest),
+    API_FUNCTION(SetBeatAtStartPlayingTimeRequest),
+    API_FUNCTION(SetCaptureTransportCommands),
+};
 
-    plugin_register("API_Blink_GetAudioBufferTimingInfo", (void*)GetAudioBufferTimingInfo);
-    plugin_register("APIdef_Blink_GetAudioBufferTimingInfo", (void*)defstring_GetAudioBufferTimingInfo);
-    plugin_register(
-        "APIvararg_Blink_GetAudioBufferTimingInfo",
-        (void*)(&InvokeReaScriptAPI<&GetAudioBufferTimingInfo>)
-    );
-
-    plugin_register("API_Blink_GetVersion", (void*)Blink_GetVersion);
-    plugin_register("APIdef_Blink_GetVersion", (void*)defstring_Blink_GetVersion);
-    plugin_register("APIvararg_Blink_GetVersion", (void*)(&InvokeReaScriptAPI<&Blink_GetVersion>));
-
-    plugin_register("API_Blink_SetEnabled", (void*)SetEnabled);
-    plugin_register("APIdef_Blink_SetEnabled", (void*)defstring_SetEnabled);
-    plugin_register("APIvararg_Blink_SetEnabled", (void*)(&InvokeReaScriptAPI<&SetEnabled>));
-
-    plugin_register("API_Blink_GetEnabled", (void*)GetEnabled);
-    plugin_register("APIdef_Blink_GetEnabled", (void*)defstring_GetEnabled);
-    plugin_register("APIvararg_Blink_GetEnabled", (void*)(&InvokeReaScriptAPI<&GetEnabled>));
-
-    plugin_register("API_Blink_GetMaster", (void*)GetMaster);
-    plugin_register("APIdef_Blink_GetMaster", (void*)defstring_GetMaster);
-    plugin_register("APIvararg_Blink_GetMaster", (void*)(&InvokeReaScriptAPI<&GetMaster>));
-
-    plugin_register("API_Blink_SetMaster", (void*)SetMaster);
-    plugin_register("APIdef_Blink_SetMaster", (void*)defstring_SetMaster);
-    plugin_register("APIvararg_Blink_SetMaster", (void*)(&InvokeReaScriptAPI<&SetMaster>));
-
-    plugin_register("API_Blink_GetPuppet", (void*)GetPuppet);
-    plugin_register("APIdef_Blink_GetPuppet", (void*)defstring_GetPuppet);
-    plugin_register("APIvararg_Blink_GetPuppet", (void*)(&InvokeReaScriptAPI<&GetPuppet>));
-
-    plugin_register("API_Blink_SetPuppet", (void*)SetPuppet);
-    plugin_register("APIdef_Blink_SetPuppet", (void*)defstring_SetPuppet);
-    plugin_register("APIvararg_Blink_SetPuppet", (void*)(&InvokeReaScriptAPI<&SetPuppet>));
-
-    plugin_register("API_Blink_GetStartStopSyncEnabled", (void*)GetStartStopSyncEnabled);
-    plugin_register("APIdef_Blink_GetStartStopSyncEnabled", (void*)defstring_GetStartStopSyncEnabled);
-    plugin_register("APIvararg_Blink_GetStartStopSyncEnabled", (void*)(&InvokeReaScriptAPI<&GetStartStopSyncEnabled>));
-
-    plugin_register("API_Blink_SetStartStopSyncEnabled", (void*)SetStartStopSyncEnabled);
-    plugin_register("APIdef_Blink_SetStartStopSyncEnabled", (void*)defstring_SetStartStopSyncEnabled);
-    plugin_register("APIvararg_Blink_SetStartStopSyncEnabled", (void*)(&InvokeReaScriptAPI<&SetStartStopSyncEnabled>));
-
-    plugin_register("API_Blink_GetNumPeers", (void*)GetNumPeers);
-    plugin_register("APIdef_Blink_GetNumPeers", (void*)defstring_GetNumPeers);
-    plugin_register("APIvararg_Blink_GetNumPeers", (void*)(&InvokeReaScriptAPI<&GetNumPeers>));
-
-    plugin_register("API_Blink_GetClockNow", (void*)GetClockNow);
-    plugin_register("APIdef_Blink_GetClockNow", (void*)defstring_GetClockNow);
-    plugin_register("APIvararg_Blink_GetClockNow", (void*)(&InvokeReaScriptAPI<&GetClockNow>));
-
-    plugin_register("API_Blink_GetTempo", (void*)GetTempo);
-    plugin_register("APIdef_Blink_GetTempo", (void*)defstring_GetTempo);
-    plugin_register("APIvararg_Blink_GetTempo", (void*)(&InvokeReaScriptAPI<&GetTempo>));
-
-    plugin_register("API_Blink_GetBeatAtTime", (void*)GetBeatAtTime);
-    plugin_register("APIdef_Blink_GetBeatAtTime", (void*)defstring_GetBeatAtTime);
-    plugin_register("APIvararg_Blink_GetBeatAtTime", (void*)(&InvokeReaScriptAPI<&GetBeatAtTime>));
-
-    plugin_register("API_Blink_GetPhaseAtTime", (void*)GetPhaseAtTime);
-    plugin_register("APIdef_Blink_GetPhaseAtTime", (void*)defstring_GetPhaseAtTime);
-    plugin_register("APIvararg_Blink_GetPhaseAtTime", (void*)(&InvokeReaScriptAPI<&GetPhaseAtTime>));
-
-    plugin_register("API_Blink_GetTimeAtBeat", (void*)GetTimeAtBeat);
-    plugin_register("APIdef_Blink_GetTimeAtBeat", (void*)defstring_GetTimeAtBeat);
-    plugin_register("APIvararg_Blink_GetTimeAtBeat", (void*)(&InvokeReaScriptAPI<&GetTimeAtBeat>));
-
-    plugin_register("API_Blink_GetTimeForPlaying", (void*)GetTimeForPlaying);
-    plugin_register("APIdef_Blink_GetTimeForPlaying", (void*)defstring_GetTimeForPlaying);
-    plugin_register("APIvararg_Blink_GetTimeForPlaying", (void*)(&InvokeReaScriptAPI<&GetTimeForPlaying>));
-
-    plugin_register("API_Blink_GetPlaying", (void*)GetPlaying);
-    plugin_register("APIdef_Blink_GetPlaying", (void*)defstring_GetPlaying);
-    plugin_register("APIvararg_Blink_GetPlaying", (void*)(&InvokeReaScriptAPI<&GetPlaying>));
-
-    plugin_register("API_Blink_SetPlaying", (void*)SetPlaying);
-    plugin_register("APIdef_Blink_SetPlaying", (void*)defstring_SetPlaying);
-    plugin_register("APIvararg_Blink_SetPlaying", (void*)(&InvokeReaScriptAPI<&SetPlaying>));
-
-    plugin_register("API_Blink_StartStop", (void*)startStop);
-    plugin_register("APIdef_Blink_StartStop", (void*)defstring_startStop);
-    plugin_register("APIvararg_Blink_StartStop", (void*)(&InvokeReaScriptAPI<&startStop>));
-
-    plugin_register("API_Blink_SetTempo", (void*)SetTempo);
-    plugin_register("APIdef_Blink_SetTempo", (void*)defstring_SetTempo);
-    plugin_register("APIvararg_Blink_SetTempo", (void*)(&InvokeReaScriptAPI<&SetTempo>));
-
-    plugin_register("API_Blink_SetTempoAtTime", (void*)SetTempoAtTime);
-    plugin_register("APIdef_Blink_SetTempoAtTime", (void*)defstring_SetTempoAtTime);
-    plugin_register("APIvararg_Blink_SetTempoAtTime", (void*)(&InvokeReaScriptAPI<&SetTempoAtTime>));
-
-    plugin_register("API_Blink_SetBeatAtTimeRequest", (void*)SetBeatAtTimeRequest);
-    plugin_register("APIdef_Blink_SetBeatAtTimeRequest", (void*)defstring_SetBeatAtTimeRequest);
-    plugin_register("APIvararg_Blink_SetBeatAtTimeRequest", (void*)(&InvokeReaScriptAPI<&SetBeatAtTimeRequest>));
-
-    plugin_register("API_Blink_SetQuantum", (void*)SetQuantum);
-    plugin_register("APIdef_Blink_SetQuantum", (void*)defstring_SetQuantum);
-    plugin_register("APIvararg_Blink_SetQuantum", (void*)(&InvokeReaScriptAPI<&SetQuantum>));
-
-    plugin_register("API_Blink_GetQuantum", (void*)GetQuantum);
-    plugin_register("APIdef_Blink_GetQuantum", (void*)defstring_GetQuantum);
-    plugin_register("APIvararg_Blink_GetQuantum", (void*)(&InvokeReaScriptAPI<&GetQuantum>));
-
-    plugin_register("API_Blink_SetBeatAtTimeForce", (void*)SetBeatAtTimeForce);
-    plugin_register("APIdef_Blink_SetBeatAtTimeForce", (void*)defstring_SetBeatAtTimeForce);
-    plugin_register("APIvararg_Blink_SetBeatAtTimeForce", (void*)(&InvokeReaScriptAPI<&SetBeatAtTimeForce>));
-
-    plugin_register("API_Blink_SetPlayingAndBeatAtTimeRequest", (void*)SetPlayingAndBeatAtTimeRequest);
-    plugin_register("APIdef_Blink_SetPlayingAndBeatAtTimeRequest", (void*)defstring_SetPlayingAndBeatAtTimeRequest);
-    plugin_register(
-        "APIvararg_Blink_"
-        "SetPlayingAndBeatAtTimeRequest",
-        (void*)(&InvokeReaScriptAPI<&SetPlayingAndBeatAtTimeRequest>)
-    );
-
-    plugin_register("API_Blink_SetBeatAtStartPlayingTimeRequest", (void*)SetBeatAtStartPlayingTimeRequest);
-    plugin_register(
-        "APIdef_Blink_"
-        "SetBeatAtStartPlayingTimeRequest",
-        (void*)defstring_SetBeatAtStartPlayingTimeRequest
-    );
-    plugin_register(
-        "APIvararg_Blink_"
-        "SetBeatAtStartPlayingTimeRequest",
-        (void*)(&InvokeReaScriptAPI<&SetBeatAtStartPlayingTimeRequest>)
-    );
-
-    plugin_register("API_Blink_SetCaptureTransportCommands", (void*)SetCaptureTransportCommands);
-    plugin_register("APIdef_Blink_SetCaptureTransportCommands", (void*)defstring_SetCaptureTransportCommands);
-    plugin_register(
-        "APIvararg_Blink_SetCaptureTransportCommands",
-        (void*)(&InvokeReaScriptAPI<&SetCaptureTransportCommands>)
-    );
-
-    std::string init = GetExtState("ak5k", "reablink_init");
-    if (init.empty())
+static void RegisterApi(bool isRegistering)
+{
+    int skip = isRegistering ? 1 : 0;
+    for (const ApiFunction& api : apiFunctions)
     {
-        SetExtState("ak5k", "reablink_init", "1", true);
-        std::string version = GetAppVersion();
-        std::transform(
-            version.begin(),
-            version.end(),
-            version.begin(),
-            [](unsigned char c) { return std::tolower(c); }
-        );
-
-        std::string path = GetResourcePath();
-        if (version.find("osx") != std::string::npos || version.find("macos") != std::string::npos)
-            path = "/Library/Application Support/REAPER";
-        std::string delim = "/";
-        if (version.find("windows") != std::string::npos)
-            delim = "\\";
-        path += delim;
-        path += "UserPlugins";
-        path += delim;
-        path += "ReaBlink_Monitor_init.lua";
-        FILE* file = fopen(path.c_str(), "r");
-        if (file != NULL)
-        {
-            fclose(file);
-            AddRemoveReaScript(false, 0, path.c_str(), false);
-        }
+        plugin_register(api.functionName + skip, api.function);
+        plugin_register(api.definitionName + skip, api.definition);
+        plugin_register(api.varargName + skip, api.vararg);
     }
+}
 
-    (void)rec;
+// The installers put a copy of ReaBlink Monitor next to the plug-in; add it to the action list once.
+static void AddMonitorScript()
+{
+    if (GetExtState("ak5k", "reablink_init")[0] != '\0')
+        return;
+
+#ifdef __APPLE__
+    std::string path = "/Library/Application Support/REAPER";
+#else
+    std::string path = GetResourcePath();
+#endif
+    path += "/UserPlugins/ReaBlink_Monitor_init.lua";
+    FILE* file = fopen(path.c_str(), "r");
+    if (!file)
+        return;
+    fclose(file);
+    if (AddRemoveReaScript(true, 0, path.c_str(), true) != 0)
+        SetExtState("ak5k", "reablink_init", "1", true);
+}
+
+void Init()
+{
+    RegisterApi(true);
+    plugin_register("projectconfig", &projectExtension);
+    AddMonitorScript();
+}
+
+// REAPER is closing, so this leaves the project alone.
+void Shutdown()
+{
+    SetCaptureTransportCommands(false);
+    if (isRunning)
+    {
+        KillTimer(nullptr, timerId);
+        timerId = 0;
+        Audio_RegHardwareHook(false, &audioHook);
+        isRunning = false;
+    }
+    plugin_register("-projectconfig", &projectExtension);
+    RegisterApi(false);
+    delete linkSession.exchange(nullptr);
 }
 } // namespace reablink

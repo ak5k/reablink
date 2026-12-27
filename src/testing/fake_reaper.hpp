@@ -1,0 +1,64 @@
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+
+struct FakeMarker
+{
+    double time;
+    double bpm;
+    int numerator; // 0 continues the previous time signature
+    int denominator;
+    bool linear;
+};
+
+struct FakeRegion
+{
+    int id;
+    double start;
+    double end;
+    std::string name;
+};
+
+struct FakeItem
+{
+    double start;
+    double end;
+};
+
+// Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
+// GetPlayPosition2 lags behind a start, a 0/0 time signature removes the marker's own one, and
+// a tempo change keeps the cursor and later markers and regions at their musical position.
+struct FakeReaper
+{
+    double projectBpm = 120.;
+    std::vector<FakeMarker> markers;
+    std::vector<FakeRegion> regions;
+    std::vector<FakeItem*> items;
+    int trackCount = 1;
+    int nextRegionId = 1;
+
+    int playState = 0;
+    double playPosition = 0.;
+    double nextBlockPosition = 0.; // stays at the previous playback's value until audio runs
+    double cursor = 0.;
+    double playRate = 1.;
+    double length = 0.;
+    bool repeat = false;
+    double loopStart = 0.;
+    double loopEnd = 0.;
+    int queuedRegion = 0;
+    int stopCount = 0;
+    int playCount = 0;
+
+    std::map<std::string, void*> registered;
+    int registerCount = 0;
+    int audioHookCount = 0;
+    int timerCount = 0;
+};
+
+extern FakeReaper fakeReaper;
+
+void ResetFakeReaper();
+void AdvancePlayback(double seconds);

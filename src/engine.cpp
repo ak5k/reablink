@@ -1,578 +1,591 @@
-// Make sure to define this before <cmath> is included for Windows
-
-#ifdef LINK_PLATFORM_WINDOWS
-#define _USE_MATH_DEFINES // NOLINT
-#endif
-
 #include "engine.hpp"
-
-#include "trimmed_average.hpp"
-#include "global_vars.hpp"
 
 #include <WDL/wdltypes.h>
 #include <algorithm>
-#include <deque>
-#include <numeric>
+#include <cmath>
 #include <reaper_plugin_functions.h>
-#include <vector>
+#include <string.h>
+
+#define ACTION_EXTERNAL_TIMECODE_SYNC 40620
+
+#define PREROLL_NAME "reablink pre-roll"
+#define TARGET_NAME  "reablink target"
+
+#define TEMPO_TOLERANCE       1e-6         // BPM
+#define MARKER_TIME_TOLERANCE 1e-3         // seconds
+#define BEAT_TOLERANCE        1e-6         // beats
+#define PLAY_RATE_STEP        1.0116194403 // 20 cents
+#define PHASE_AVERAGE_COUNT   8
+#define FRAME_AVERAGE_COUNT   512
+#define TIMELINE_UPDATE_TICKS 12
 
 namespace reablink
 {
-using namespace ableton;
-
-constexpr int TIMER_INTERVALS_SIZE = 512;
-
-AudioEngine::AudioEngine(Link& link)
-    : mLink(link)
-    , mSharedEngineData({0., false, false, 4., false})
-    , mLockfreeEngineData(mSharedEngineData)
-    , mIsPlaying(false)
+struct Measure
 {
+    double start; // seconds
+    double end;
+    bool isStart; // the position is on the first beat
+};
+
+static bool Differs(double a, double b, double tolerance)
+{
+    return std::fabs(a - b) > tolerance;
 }
 
-void AudioEngine::setMaster(bool isMaster)
+static bool IsHostPlaying()
 {
-    this->isMaster = isMaster;
+    return (GetPlayState() & 1) != 0;
 }
 
-void AudioEngine::setPuppet(bool isPuppet)
+static double GetHostPosition()
 {
-    this->isPuppet = isPuppet;
+    return IsHostPlaying() ? GetPlayPosition2() : GetCursorPosition();
 }
 
-void AudioEngine::setLocalTempoPushEnabled(bool enabled)
+static Measure GetMeasureAt(double time)
 {
-    this->isLocalTempoPushEnabled = enabled;
-}
-
-bool AudioEngine::getMaster()
-{
-    return this->isMaster;
-}
-
-bool AudioEngine::getPuppet()
-{
-    return this->isPuppet;
-}
-
-void AudioEngine::startPlaying()
-{
-    std::lock_guard<std::mutex> lock(mEngineDataGuard);
-    mSharedEngineData.requestStart = true;
-}
-
-void AudioEngine::stopPlaying()
-{
-    std::lock_guard<std::mutex> lock(mEngineDataGuard);
-    mSharedEngineData.requestStop = true;
-}
-
-bool AudioEngine::isPlaying() const
-{
-    return mLink.captureAppSessionState().isPlaying();
-}
-
-double AudioEngine::beatTime() const
-{
-    const auto sessionState = mLink.captureAppSessionState();
-    return sessionState.beatAtTime(mLink.clock().micros(), mSharedEngineData.quantum);
-}
-
-void AudioEngine::setTempo(double tempo)
-{
-    std::lock_guard<std::mutex> lock(mEngineDataGuard);
-    mSharedEngineData.requestedTempo = tempo;
-}
-
-double AudioEngine::quantum() const
-{
-    return mSharedEngineData.quantum;
-}
-
-void AudioEngine::setQuantum(double quantum)
-{
-    std::lock_guard<std::mutex> lock(mEngineDataGuard);
-    mSharedEngineData.quantum = quantum;
-}
-
-bool AudioEngine::isStartStopSyncEnabled() const
-{
-    return mLink.isStartStopSyncEnabled();
-}
-
-void AudioEngine::setStartStopSyncEnabled(const bool enabled)
-{
-    mLink.enableStartStopSync(enabled);
-}
-
-AudioEngine::EngineData AudioEngine::pullEngineData()
-{
-    auto engineData = EngineData{};
-    if (mEngineDataGuard.try_lock())
+    int measure = 0;
+    int length = 0;
+    double beat = TimeMap2_timeToBeats(nullptr, time, &measure, &length, nullptr, nullptr);
+    if (length - beat < BEAT_TOLERANCE)
     {
-        engineData.requestedTempo = mSharedEngineData.requestedTempo;
-        mSharedEngineData.requestedTempo = 0;
-        engineData.requestStart = mSharedEngineData.requestStart;
-        mSharedEngineData.requestStart = false;
-        engineData.requestStop = mSharedEngineData.requestStop;
-        mSharedEngineData.requestStop = false;
-
-        mLockfreeEngineData.quantum = mSharedEngineData.quantum;
-        mLockfreeEngineData.startStopSyncOn = mSharedEngineData.startStopSyncOn;
-
-        mEngineDataGuard.unlock();
+        measure++;
+        beat = 0.;
     }
-    engineData.quantum = mLockfreeEngineData.quantum;
-
-    return engineData;
+    int next = measure + 1;
+    Measure result = {};
+    result.start = TimeMap2_beatsToTime(nullptr, 0., &measure);
+    result.end = TimeMap2_beatsToTime(nullptr, 0., &next);
+    result.isStart = beat < BEAT_TOLERANCE;
+    return result;
 }
 
-// Function to find a tempo/time signature marker by position
-int FindTempoTimeSigMarkerByPosition(ReaProject* proj, double targetPos)
+static double GetLaunchTarget()
 {
-    int idx = 0;
-    double pos;
-    int measure;
-    double beat;
-    double bpm;
-    int timesig_num, timesig_denom;
-    bool lineartempo;
+    double cursor = GetCursorPosition();
+    Measure measure = GetMeasureAt(cursor);
+    return measure.isStart ? measure.start : measure.end;
+}
 
-    while (true)
+static ActiveTempo GetActiveTempo(double time)
+{
+    ActiveTempo tempo = {};
+    TimeMap_GetTimeSigAtTime(nullptr, time, &tempo.numerator, &tempo.denominator, &tempo.bpm);
+    tempo.markerBpm = tempo.bpm;
+    tempo.index = FindTempoTimeSigMarker(nullptr, time);
+    if (tempo.index >= 0)
+        GetTempoTimeSigMarker(
+            nullptr,
+            tempo.index,
+            &tempo.time,
+            nullptr,
+            nullptr,
+            &tempo.markerBpm,
+            &tempo.markerNumerator,
+            &tempo.markerDenominator,
+            &tempo.linear
+        );
+    if (tempo.markerNumerator <= 0 || tempo.markerDenominator <= 0) // REAPER reports -1/-1
     {
-        if (!GetTempoTimeSigMarker(proj, idx, &pos, &measure, &beat, &bpm, &timesig_num, &timesig_denom, &lineartempo))
-            break; // No more tempo/time signature markers
-
-        if (pos == targetPos)
-            return idx; // Found the tempo/time signature marker
-
-        ++idx;
+        tempo.markerNumerator = 0;
+        tempo.markerDenominator = 0;
     }
-
-    return -1; // Not found
+    return tempo;
 }
 
-// Function to find a region or marker by name containing a specific substring
-int FindRegionOrMarkerByNameContaining(ReaProject* proj, const std::string& substring)
+// Changes the tempo in effect at a position without moving its marker.
+static void SetActiveTempo(double time, double bpm)
 {
-    int idx = 0;
-    bool isRegion;
-    double pos, regEnd;
-    int markerId;
-    std::string regionName;
+    ActiveTempo tempo = GetActiveTempo(time);
+    if (!Differs(tempo.bpm, bpm, TEMPO_TOLERANCE))
+        return;
+    if (tempo.index < 0)
+        SetCurrentBPM(nullptr, bpm, false);
+    else
+        SetTempoTimeSigMarker(
+            nullptr,
+            tempo.index,
+            tempo.time,
+            -1,
+            -1.,
+            bpm,
+            tempo.markerNumerator,
+            tempo.markerDenominator,
+            tempo.linear
+        );
+}
 
-    while (true)
+static void DeleteTempoMarkerAt(double time)
+{
+    ActiveTempo tempo = GetActiveTempo(time + MARKER_TIME_TOLERANCE);
+    if (tempo.index >= 0 && !Differs(tempo.time, time, MARKER_TIME_TOLERANCE))
+        DeleteTempoTimeSigMarker(nullptr, tempo.index);
+}
+
+// Near the end of a loop, a new tempo would move the loop end past the play position.
+static bool IsInLastLoopBeat(double time)
+{
+    if (GetSetRepeat(-1) != 1)
+        return false;
+    double start = 0.;
+    double end = 0.;
+    GetSet_LoopTimeRange(false, false, &start, &end, false);
+    if (time <= start || time >= end)
+        return false;
+    double beat = TimeMap2_timeToBeats(nullptr, time, nullptr, nullptr, nullptr, nullptr);
+    double endBeat = TimeMap2_timeToBeats(nullptr, end, nullptr, nullptr, nullptr, nullptr);
+    return endBeat - beat < 1.;
+}
+
+Engine::Engine()
+    : mPhaseOffsets(PHASE_AVERAGE_COUNT)
+    , mFrameTimes(FRAME_AVERAGE_COUNT)
+{
+}
+
+void Engine::setMaster(bool enabled)
+{
+    mMaster = enabled;
+}
+
+bool Engine::isMaster() const
+{
+    return mMaster;
+}
+
+bool Engine::isPuppet() const
+{
+    return mPuppet;
+}
+
+void Engine::setLocalTempoPush(bool enabled)
+{
+    mLocalTempoPush = enabled;
+}
+
+void Engine::setQuantum(double quantum)
+{
+    if (!(quantum > 0.))
+        return;
+    mQuantum = quantum;
+    mQuantumSet = true;
+}
+
+double Engine::quantum() const
+{
+    return mQuantum;
+}
+
+void Engine::setLaunchOffset(double seconds)
+{
+    mLaunchOffset = seconds;
+}
+
+double Engine::timelineOffset() const
+{
+    return mTimelineOffset;
+}
+
+void Engine::requestStart()
+{
+    mStartRequested = true;
+}
+
+void Engine::requestStop()
+{
+    mStopRequested = true;
+}
+
+void Engine::requestTempo(double bpm)
+{
+    mRequestedTempo = bpm;
+}
+
+void Engine::followSessionTempo()
+{
+    mFollowSessionTempo = true;
+}
+
+void Engine::setPuppet(bool enabled)
+{
+    if (!enabled && mPuppet)
+        release();
+    mPuppet = enabled;
+}
+
+void Engine::release()
+{
+    if (mPlaying)
+        finishPlaying();
+    mHostWasPlaying = false;
+    mTempoKnown = false;
+    mTempoPending = false;
+    mStartRequested = false;
+    mStopRequested = false;
+    mFollowSessionTempo = false;
+    mRequestedTempo = 0.;
+    mPreviousTick = std::chrono::microseconds(0);
+    mFrameTimes.clear();
+}
+
+void Engine::forgetProject()
+{
+    mLaunchStage = LAUNCH_NONE;
+    mPrerollItem = nullptr;
+    mPlayRateChanged = false;
+    mTempoKnown = false;
+    mTempoPending = false;
+    mPositionKnown = false;
+}
+
+void Engine::tick(const TickInput& input, ableton::Link::SessionState* session)
+{
+    ReaProject* project = EnumProjects(-1, nullptr, 0);
+    if (project != mProject)
     {
-        const char* namebuf;
-        if (!EnumProjectMarkers2(proj, idx, &isRegion, &pos, &regEnd, &namebuf, &markerId))
-            break; // No more markers or regions
-
-        regionName = namebuf;
-        if (isRegion && regionName.find(substring) != std::string::npos)
-            return idx; // Found the region or marker
-
-        ++idx;
-    }
-
-    return -1; // Not found
-}
-
-double GetFrameTime()
-{
-    // calculate timer interval average
-    static std::vector<double> timer_intervals(TIMER_INTERVALS_SIZE, 0.);
-
-    static double time0 = 0.;
-    // auto frame_time = 0.;
-    auto now = std::chrono::high_resolution_clock::now();
-    auto now_double = std::chrono::duration<double>(now.time_since_epoch()).count();
-    static TrimmedAverage frame_time_avg(512);
-    frame_time_avg.add(now_double - time0);
-    time0 = now_double;
-    return frame_time_avg.average();
-}
-
-double GetNextFullMeasureTimePosition()
-{
-    double currentPosition = GetCursorPosition(); // Get the current position
-    int measures = 0;
-    auto beats = TimeMap2_timeToBeats(0, currentPosition, &measures, 0, 0, 0);
-    (void)beats;
-
-    auto firstBeatPosition = TimeMap2_beatsToTime(0, 0, &measures);
-
-    if (currentPosition == firstBeatPosition)
-        return currentPosition;
-
-    int measures3 = 0;
-    int beats3 = 0;
-
-    int measurePosition = (int)TimeMap2_timeToBeats(
-        0,
-        currentPosition,
-        &measures3,
-        &beats3,
-        NULL,
-        NULL
-    ); // Convert the current position to beats
-    (void)measurePosition;
-    return TimeMap2_beatsToTime(0, beats3,
-                                &measures3); // Convert the next full measure position to time
-}
-
-int SetLaunchPrerollRegion()
-{
-    double projectLength = GetProjectLength(0); // Get the length of the project
-    int measures3 = 0;
-    int beats3 = 0;
-
-    TimeMap2_timeToBeats(
-        0,
-        projectLength,
-        &measures3,
-        &beats3,
-        NULL,
-        NULL
-    ); // Convert the project length to measures/beats
-    auto region_start = TimeMap2_beatsToTime(0, beats3, &measures3);
-
-    TimeMap2_timeToBeats(
-        0,
-        region_start,
-        &measures3,
-        &beats3,
-        NULL,
-        NULL
-    ); // Convert the project length to measures/beats
-
-    auto region_end = TimeMap2_beatsToTime(0, beats3, &measures3);
-
-    // Add the region to the project
-    int isRegion = true; // We want to create a region, not a marker
-    int color = 0;       // The color of the region (0 = default color)
-    return AddProjectMarker2(0, isRegion, region_start, region_end, "reablink pre-roll", -1, color);
-}
-
-void ClearReablinkDummyObjects()
-{
-    int n = CountProjectMarkers(0, 0, 0);
-    while (n-- > 0)
-    {
-        int idx = FindRegionOrMarkerByNameContaining(0, "reablink");
-        if (idx == -1)
-            break;
-        const char* namebuf;
-        double pos{0};
-        EnumProjectMarkers(idx, NULL, &pos, NULL, &namebuf, NULL);
-        if (namebuf != nullptr && strstr(namebuf, "reablink pre-roll") != nullptr)
-        {
-            DeleteTempoTimeSigMarker(0, FindTempoTimeSigMarkerByPosition(0, pos));
-            for (int i = CountMediaItems(0); i > -1; i--)
-            {
-                auto item = GetMediaItem(0, i);
-                if (GetMediaItemInfo_Value(item, "D_POSITION") == pos)
-                    DeleteTrackMediaItem(GetMediaItem_Track(item), item);
-            }
-        }
-        DeleteProjectMarkerByIndex(0, idx);
-    }
-}
-
-void AudioEngine::audioCallback(const std::chrono::microseconds hostTime, const std::size_t numSamples)
-{
-    static bool quantized_launch{false};
-    auto frame_time = GetFrameTime();
-    static int frame_count{0};
-    static double qn_prev{0};
-    static int preroll_region_idx{0};
-    static int target_region_idx{0};
-    static double jump_offset{0};
-    static double land_offset{0};
-    static bool launch_cleared{false};
-
-    const auto engineData = pullEngineData();
-
-    auto sessionState = mLink.captureAudioSessionState();
-
-    if (engineData.requestStart)
-        sessionState.setIsPlaying(true, hostTime);
-
-    if (engineData.requestStop)
-        sessionState.setIsPlaying(false, hostTime);
-
-    if (isPuppet && !mIsPlaying && sessionState.isPlaying())
-    {
-        PreventUIRefresh(3);
-        qn_prev = 0;
-        Undo_BeginBlock();
-        if (mLink.numPeers() > 0 && GetToggleCommandState(40620) == 0)
-        {
-            sessionState.setTempo(sessionState.tempo(), hostTime);
-            auto pos_target = GetNextFullMeasureTimePosition();
-            int timesig_num = 0;
-            int timesig_denom = 0;
-            double tempo = 0;
-            TimeMap_GetTimeSigAtTime(0, pos_target, &timesig_num, &timesig_denom, &tempo);
-            target_region_idx = AddProjectMarker2(
-                0,
-                true,
-                pos_target,
-                pos_target + (60. / tempo * engineData.quantum),
-                "reablink target",
-                -1,
-                0
-            );
-            auto target_tempo_idx = FindTempoTimeSigMarker(0, pos_target);
-            SetTempoTimeSigMarker(
-                0,
-                target_tempo_idx,
-                pos_target,
-                0,
-                0,
-                sessionState.tempo(),
-                timesig_num,
-                timesig_denom,
-                false
-            );
-            preroll_region_idx = SetLaunchPrerollRegion();
-            sessionState.requestBeatAtStartPlayingTime(0, engineData.quantum);
-            auto beat_now = sessionState.beatAtTime(hostTime, engineData.quantum);
-            auto beat_offset = engineData.quantum - abs(beat_now);
-            double pos_preroll{0};
-            for (int i = 0; i < CountProjectMarkers(0, 0, 0); i++)
-            {
-                int region_idx{0};
-                bool isRegion{false};
-                EnumProjectMarkers(i, &isRegion, &pos_preroll, NULL, NULL, &region_idx);
-                if (isRegion && region_idx == preroll_region_idx)
-                    break;
-            }
-
-            SetTempoTimeSigMarker(0, -1, pos_preroll, 0, 0, sessionState.tempo(), timesig_num, timesig_denom, false);
-            FindTempoTimeSigMarker(0, pos_preroll);
-
-            MediaTrack* track = GetTrack(0, 0); // Get the first track
-
-            // Create the new MIDI item
-
-            CreateNewMIDIItemInProj(
-                track,
-                pos_preroll,
-                pos_preroll + (60. / sessionState.tempo() * engineData.quantum),
-                0
-            );
-
-            int measures{0};
-            TimeMap2_timeToBeats(0, pos_preroll, &measures, 0, 0, 0);
-            auto pos_preroll_start = TimeMap2_beatsToTime(0, beat_offset, &measures);
-            SetEditCurPos(pos_preroll_start + (hostTime - mLink.clock().micros()).count() / 1.0e6, false, false);
-
-            quantized_launch = true;
-        }
-        frame_count = 0;
-        OnPlayButton();
-        jump_offset = 0;
-        land_offset = 0;
-        mIsPlaying = true;
-        launch_cleared = false;
-        PreventUIRefresh(-3);
-    }
-    else if (isPuppet && mIsPlaying && !sessionState.isPlaying())
-    {
-        // stop stuff
-        OnStopButton();
-        Main_OnCommand(40521, 0);
-        mIsPlaying = false;
-        qn_prev = 0;
-        launch_cleared = false;
-        quantized_launch = false;
-        ClearReablinkDummyObjects();
-        Undo_EndBlock("ReaBlink", -1);
-    }
-    else if (isPuppet && !mIsPlaying && !sessionState.isPlaying() && GetPlayState() & 1)
-    {
-        ClearReablinkDummyObjects();
-        OnStopButton();
+        forgetProject();
+        mProject = project;
     }
 
-    // bool lineartempo{false};
-    double beatpos{0};
-    double timepos{0};
-    double hostBpm{0};
-    int measurepos{0};
-    int timesig_num{0};
-    int timesig_denom{0};
-    int ptidx{0};
-    auto r_pos = GetPlayState() & 1 ? GetPlayPosition2() : GetCursorPosition();
-    TimeMap_GetTimeSigAtTime(0, r_pos, &timesig_num, &timesig_denom, &hostBpm);
-    ptidx = FindTempoTimeSigMarker(0, r_pos);
-    GetTempoTimeSigMarker(0, ptidx, &timepos, 0, 0, 0, 0, 0, 0);
+    double frameTime = measureFrameTime(input.now);
 
-    // update local quantum
-    if (quantum() != (double)timesig_num / timesig_denom * 4.)
-        setQuantum((double)timesig_num / timesig_denom * 4.);
+    if (mStartRequested.exchange(false))
+        session->setIsPlaying(true, input.hostTime);
+    if (mStopRequested.exchange(false))
+        session->setIsPlaying(false, input.hostTime);
+    double requestedTempo = mRequestedTempo.exchange(0.);
+    if (requestedTempo > 0.)
+        session->setTempo(requestedTempo, input.hostTime);
 
-    if (mIsPlaying)
+    if (!mPuppet)
     {
-        if (isPuppet && frame_count == 1 && mLink.numPeers() > 0)
-        {
-            GoToRegion(0, target_region_idx, false);
-            quantized_launch = false;
-        }
-
-        if (!launch_cleared)
-        {
-            int current_idx{0};
-            int region_idx{0};
-            bool isRegion{false};
-            GetLastMarkerAndCurRegion(0, GetPlayPosition(), 0, &current_idx);
-            EnumProjectMarkers(current_idx, &isRegion, 0, 0, 0, &region_idx);
-            if (isRegion && region_idx == target_region_idx)
-            {
-                launch_cleared = true;
-                ClearReablinkDummyObjects();
-            }
-        }
-
-        // set tempo if host /
-        //   timeline has changed it
-        if (sessionState.beatAtTime(hostTime, engineData.quantum) > 0.
-            && //
-            hostBpm != sessionState.tempo()
-            && //
-            !(engineData.requestedTempo > 0.))
-        {
-            if (isLocalTempoPushEnabled)
-                sessionState.setTempo(hostBpm, hostTime);
-        }
-
-        // get current qn/beat position
-        auto pos = GetPlayPosition2();
-        int measures{0};
-        auto beat = TimeMap2_timeToBeats(0, pos, &measures, &timesig_num, 0, &timesig_denom);
-
-        auto qn_abs = TimeMap2_timeToQN(0, pos);
-
-        // handle looping/jumps
-        if (abs(qn_abs - qn_prev) > 0.5 && sessionState.beatAtTime(hostTime, engineData.quantum) > 1.)
-        {
-            if (GetSetRepeat(-1) == 1)
-            {
-                double start_pos{0};
-                double end_pos{0};
-                GetSet_LoopTimeRange(false, false, &start_pos, &end_pos, false);
-                if (pos > start_pos && pos < end_pos)
-                {
-                    auto start_beat = TimeMap2_timeToBeats(0, start_pos, &measures, 0, 0, 0);
-                    auto end_beat = TimeMap2_timeToBeats(0, end_pos, &measures, 0, 0, 0);
-                    jump_offset = fmod(jump_offset + end_beat, 1.0);
-                    land_offset = fmod(land_offset + start_beat, 1.0);
-                }
-            }
-            else
-            {
-                sessionState.requestBeatAtTime(fmod(beat, 1.), hostTime, 4. / timesig_denom);
-            }
-        }
-        qn_prev = qn_abs;
-        auto reaper_phase_current = fmod(beat - land_offset + jump_offset, 1.0);
-
-        // sync
-        auto link_phase_current = sessionState.phaseAtTime(hostTime, 4. / timesig_denom) * (timesig_denom / 4.0);
-        auto reaper_phase_time = reaper_phase_current * 60. / sessionState.tempo();
-        auto link_phase_time = fmod(link_phase_current, 1.0) * 60. / sessionState.tempo();
-
-        auto diff = (reaper_phase_time - link_phase_time);
-        static TrimmedAverage diff_avg(8);
-        diff_avg.add(diff);
-        diff = diff_avg.average();
-        g_timeline_offset_reablink = diff;
-
-        auto buf_len_time = GetOutputLatency();
-        double limit_denom = 8.;
-        if (buf_len_time / (numSamples / g_abuf_srate) > 3)
-            limit_denom = 1.0;
-        static auto limit = std::max(frame_time / limit_denom,
-                                     buf_len_time / limit_denom); // seconds
-
-        if (!isMaster
-            && isPuppet
-            && mLink.numPeers() > 0
-            && !quantized_launch
-            && (sessionState.beatAtTime(hostTime, engineData.quantum) < 0
-                || sessionState.beatAtTime(hostTime, engineData.quantum) > 1.666)
-            && abs(diff) > limit
-            && abs(reaper_phase_current - link_phase_current) < 0.5
-            && GetToggleCommandState(40620) == 0)
-        {
-            limit = std::max(frame_time / limit_denom / 2,
-                             buf_len_time / limit_denom / 2); // seconds
-            if (reaper_phase_time > link_phase_time && Master_GetPlayRate(0) >= 1)
-            {
-                Main_OnCommand(40525, 0);
-                Main_OnCommand(40525, 0);
-            }
-            else if (reaper_phase_time < link_phase_time && Master_GetPlayRate(0) <= 1)
-            {
-                Main_OnCommand(40524, 0);
-                Main_OnCommand(40524, 0);
-            }
-        }
-        else if (!isMaster && isPuppet && mLink.numPeers() > 0 && abs(diff) < limit && Master_GetPlayRate(0) != 1)
-        {
-            limit = std::max(frame_time / limit_denom,
-                             buf_len_time / limit_denom); // seconds
-            Main_OnCommand(40521, 0);
-        }
-        else if ((mLink.numPeers() == 0 || isMaster) && abs(diff) > limit)
-        {
-            double beats = TimeMap2_timeToQN(0, pos);
-            sessionState.forceBeatAtTime(beats, hostTime, engineData.quantum);
-        }
+        updateQuantum(GetActiveTempo(GetHostPosition()));
+        return;
     }
 
-    if (engineData.requestedTempo > 0)
+    bool tempoRequested = mFollowSessionTempo.exchange(false) || requestedTempo > 0.;
+    updateTransport(input, session);
+    if (!isPositionValid())
     {
-        // Set the newly requested tempo from the beginning of this buffer
-        sessionState.setTempo(engineData.requestedTempo, hostTime);
+        mTempoPending = mTempoPending || tempoRequested;
+        return;
     }
+    if (mLaunchStage == LAUNCH_NONE)
+        updateQuantum(GetActiveTempo(GetHostPosition()));
+    syncTempo(input, tempoRequested, session);
+    if (mPlaying)
+        syncPhase(input, frameTime, session);
 
-    // set tempo
-    if (isPuppet && engineData.requestedTempo > 0)
-    {
-        auto new_tempo = engineData.requestedTempo;
-        if (GetSetRepeat(-1) == 1)
-        {
-            double loop_start{0};
-            double loop_end{0};
-            int measures{0};
-            GetSet_LoopTimeRange(false, false, &loop_start, &loop_end, false);
-            auto loop_end_beat = TimeMap2_timeToBeats(0, loop_end, 0, 0, 0, 0);
-            auto beat = TimeMap2_timeToBeats(0, r_pos, 0, 0, 0, 0);
-            if ((r_pos > loop_start && r_pos < loop_end) && abs(beat - loop_end_beat) < 1)
-                new_tempo = hostBpm;
-            (void)measures;
-        }
-        if (!SetTempoTimeSigMarker(
-                0,
-                ptidx,
-                timepos,
-                measurepos,
-                beatpos,
-                new_tempo,
-                timesig_num,
-                timesig_denom,
-                false
-            ))
-            sessionState.setTempo(new_tempo, hostTime);
-    }
-
-    frame_count++;
-    if (isPuppet && frame_count % 12 == 0) // NOLINT
+    if (++mTickCount % TIMELINE_UPDATE_TICKS == 0)
         UpdateTimeline();
-
-    // Timeline modifications are complete, commit the results
-    mLink.commitAudioSessionState(sessionState);
 }
 
+double Engine::measureFrameTime(std::chrono::microseconds now)
+{
+    if (mPreviousTick.count() > 0)
+        mFrameTimes.add((now - mPreviousTick).count() / 1.0e6);
+    mPreviousTick = now;
+    return mFrameTimes.average();
+}
+
+void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState* session)
+{
+    bool hostPlaying = IsHostPlaying();
+
+    if (!mPlaying && session->isPlaying())
+    {
+        if (hostPlaying) // both already run, for example when Puppet is enabled mid-song
+            beginPlaying();
+        else
+            launch(input, session);
+    }
+    else if (!mPlaying && hostPlaying && !mHostWasPlaying)
+    {
+        session->setIsPlaying(true, input.hostTime);
+        beginPlaying();
+    }
+    else if (mPlaying && !session->isPlaying())
+    {
+        OnStopButton();
+        finishPlaying();
+    }
+    else if (mPlaying && !hostPlaying && mHostWasPlaying)
+    {
+        session->setIsPlaying(false, input.hostTime);
+        finishPlaying();
+    }
+    else if (mPlaying)
+    {
+        updatePreroll();
+    }
+
+    mHostWasPlaying = IsHostPlaying();
+}
+
+// After a start, GetPlayPosition2 returns the previous playback's position until audio has run.
+bool Engine::isPositionValid()
+{
+    if (mPlaying && !mPlayPositionValid)
+        mPlayPositionValid = GetPlayPosition2() != mStalePlayPosition;
+    return !mPlaying || mPlayPositionValid;
+}
+
+void Engine::beginPlaying()
+{
+    mStalePlayPosition = GetPlayPosition2();
+    mPlayPositionValid = false;
+    mPlaying = true;
+    mUserPlayRate = Master_GetPlayRate(nullptr);
+    mPlayRateChanged = false;
+    mCorrecting = false;
+    mPositionKnown = false;
+    mJumpOffset = 0.;
+    mLandOffset = 0.;
+    mPhaseOffsets.clear();
+}
+
+void Engine::finishPlaying()
+{
+    if (mLaunchStage != LAUNCH_NONE)
+        removePreroll();
+    if (mPlayRateChanged)
+        CSurf_OnPlayRateChange(mUserPlayRate);
+    mPlayRateChanged = false;
+    mPlaying = false;
+}
+
+void Engine::launch(const TickInput& input, ableton::Link::SessionState* session)
+{
+    beginPlaying();
+    PreventUIRefresh(3);
+    if (input.numPeers > 0 && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0)
+        startPreroll(input, session);
+    OnPlayButton();
+    PreventUIRefresh(-3);
+}
+
+// Quantized launch: play the rest of the session's current quantum in a temporary region after the
+// project's end, then let REAPER jump seamlessly to the launch position.
+//
+//   | project ... target ... | ... |  pre-roll region  |
+//                 ^                      ^ start here  |
+//                 +------------ jump at its end -------+
+void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* session)
+{
+    removePreroll();
+
+    double bpm = session->tempo();
+    double quantum = mQuantum;
+    double quantumTime = 60. / bpm * quantum;
+
+    // A tempo change moves the measures after it, so find the target again.
+    SetActiveTempo(GetLaunchTarget(), bpm);
+    double target = GetLaunchTarget();
+    ActiveTempo targetTempo = GetActiveTempo(target);
+    mTargetRegion = AddProjectMarker2(nullptr, true, target, target + quantumTime, TARGET_NAME, -1, 0);
+
+    double start = GetMeasureAt(GetProjectLength(nullptr)).end;
+    SetTempoTimeSigMarker(nullptr, -1, start, -1, -1., bpm, targetTempo.numerator, targetTempo.denominator, false);
+    AddProjectMarker2(nullptr, true, start, start + quantumTime, PREROLL_NAME, -1, 0);
+    MediaTrack* track = GetTrack(nullptr, 0);
+    if (track) // the item keeps REAPER from stopping at the end of the project
+        mPrerollItem = CreateNewMIDIItemInProj(track, start, start + quantumTime, nullptr);
+
+    session->requestBeatAtStartPlayingTime(0., quantum);
+    double elapsedTime = session->phaseAtTime(input.hostTime, quantum) * 60. / bpm;
+    double latency = (input.hostTime - input.now).count() / 1.0e6;
+    SetEditCurPos(start + elapsedTime + latency + mLaunchOffset, false, false);
+
+    mLaunchStage = LAUNCH_STARTED;
+    mTempoKnown = false;
+}
+
+void Engine::updatePreroll()
+{
+    if (mLaunchStage == LAUNCH_STARTED)
+    {
+        GoToRegion(nullptr, mTargetRegion, false);
+        mLaunchStage = LAUNCH_QUEUED;
+    }
+    else if (mLaunchStage == LAUNCH_QUEUED)
+    {
+        int index = -1;
+        GetLastMarkerAndCurRegion(nullptr, GetPlayPosition(), nullptr, &index);
+        if (index < 0)
+            return;
+        bool isRegion = false;
+        int id = 0;
+        EnumProjectMarkers2(nullptr, index, &isRegion, nullptr, nullptr, nullptr, &id);
+        if (isRegion && id == mTargetRegion)
+            removePreroll();
+    }
+}
+
+// Also removes what a project saved in the middle of a launch still holds.
+void Engine::removePreroll()
+{
+    if (mPrerollItem && ValidatePtr2(nullptr, mPrerollItem, "MediaItem*"))
+        DeleteTrackMediaItem(GetMediaItem_Track(mPrerollItem), mPrerollItem);
+    mPrerollItem = nullptr;
+
+    for (int i = CountProjectMarkers(nullptr, nullptr, nullptr) - 1; i >= 0; i--)
+    {
+        bool isRegion = false;
+        double start = 0.;
+        const char* name = nullptr;
+        if (!EnumProjectMarkers2(nullptr, i, &isRegion, &start, nullptr, &name, nullptr) || !isRegion || !name)
+            continue;
+        bool isPreroll = strcmp(name, PREROLL_NAME) == 0;
+        if (!isPreroll && strcmp(name, TARGET_NAME) != 0)
+            continue;
+        DeleteProjectMarkerByIndex(nullptr, i);
+        if (isPreroll)
+            DeleteTempoMarkerAt(start);
+    }
+
+    mLaunchStage = LAUNCH_NONE;
+    mTempoKnown = false;
+}
+
+void Engine::updateQuantum(const ActiveTempo& tempo)
+{
+    if (tempo.numerator == mNumerator && tempo.denominator == mDenominator)
+        return;
+    bool isFirst = mDenominator == 0;
+    mNumerator = tempo.numerator;
+    mDenominator = tempo.denominator;
+    if (isFirst && mQuantumSet)
+        return;
+    mQuantum = 4. * tempo.numerator / tempo.denominator;
+    mQuantumSet = false;
+}
+
+// Whichever side changed since the last tick passes its tempo to the other.
+void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session)
+{
+    double position = GetHostPosition();
+    ActiveTempo host = GetActiveTempo(position);
+    bool isLaunching = mLaunchStage != LAUNCH_NONE;
+
+    bool sessionChanged = tempoRequested || mTempoPending;
+    bool hostChanged = false;
+    if (mTempoKnown)
+    {
+        sessionChanged = sessionChanged || Differs(session->tempo(), mSessionTempo, TEMPO_TOLERANCE);
+        // While stopped, moving the cursor to another marker is not a tempo change.
+        if (mPlaying)
+            hostChanged = Differs(host.bpm, mHostTempo, TEMPO_TOLERANCE);
+        else
+            hostChanged = host.index == mMarkerIndex && Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
+    }
+    else if (input.numPeers > 0)
+    {
+        sessionChanged = true; // joining: the session's tempo wins
+    }
+    else
+    {
+        hostChanged = true;
+    }
+
+    if (sessionChanged)
+    {
+        mTempoPending = mPlaying && IsInLastLoopBeat(position);
+        if (!mTempoPending)
+            SetActiveTempo(position, session->tempo());
+    }
+    else if (hostChanged && !isLaunching && mLocalTempoPush && Differs(host.bpm, session->tempo(), TEMPO_TOLERANCE))
+    {
+        session->setTempo(host.bpm, input.hostTime);
+    }
+
+    host = GetActiveTempo(position);
+    mSessionTempo = session->tempo();
+    mHostTempo = host.bpm;
+    mMarkerTempo = host.markerBpm;
+    mMarkerIndex = host.index;
+    mTempoKnown = true;
+}
+
+void Engine::syncPhase(const TickInput& input, double frameTime, ableton::Link::SessionState* session)
+{
+    double position = GetPlayPosition2();
+    int measure = 0;
+    int denominator = 4;
+    double beat = TimeMap2_timeToBeats(nullptr, position, &measure, nullptr, nullptr, &denominator);
+    double beatLength = 4. / denominator; // in quarter notes, as Link counts
+    double sessionBeat = session->beatAtTime(input.hostTime, mQuantum);
+
+    double quarterNotes = TimeMap2_timeToQN(nullptr, position);
+    bool jumped = mPositionKnown && std::fabs(quarterNotes - mPreviousPosition) > 0.5 && sessionBeat > 1.;
+    mPreviousPosition = quarterNotes;
+    mPositionKnown = true;
+    if (jumped && GetSetRepeat(-1) == 1)
+    {
+        double loopStart = 0.;
+        double loopEnd = 0.;
+        GetSet_LoopTimeRange(false, false, &loopStart, &loopEnd, false);
+        if (position > loopStart && position < loopEnd)
+        {
+            double startBeat = TimeMap2_timeToBeats(nullptr, loopStart, &measure, nullptr, nullptr, nullptr);
+            double endBeat = TimeMap2_timeToBeats(nullptr, loopEnd, &measure, nullptr, nullptr, nullptr);
+            mJumpOffset = std::fmod(mJumpOffset + endBeat, 1.);
+            mLandOffset = std::fmod(mLandOffset + startBeat, 1.);
+        }
+    }
+    else if (jumped)
+    {
+        session->requestBeatAtTime(std::fmod(beat, 1.) * beatLength, input.hostTime, beatLength);
+    }
+
+    double hostPhase = std::fmod(beat - mLandOffset + mJumpOffset, 1.);
+    double sessionPhase = session->phaseAtTime(input.hostTime, beatLength) / beatLength;
+    double beatTime = 60. / session->tempo() * beatLength;
+    double phaseOffset = hostPhase - sessionPhase;
+    phaseOffset -= std::round(phaseOffset); // the shorter way round the beat
+    mPhaseOffsets.add(phaseOffset * beatTime);
+    double offset = mPhaseOffsets.average();
+    mTimelineOffset = offset;
+
+    double latency = GetOutputLatency();
+    double tolerance = std::max(frameTime, latency);
+    if (latency <= 3. * input.bufferTime)
+        tolerance /= 8.;
+
+    if (mMaster || input.numPeers == 0)
+    {
+        mCorrecting = false;
+        if (mLaunchStage == LAUNCH_NONE && std::fabs(offset) > tolerance)
+            session->forceBeatAtTime(quarterNotes, input.hostTime, mQuantum);
+        return;
+    }
+
+    if (mCorrecting) // go on until well inside the tolerance, so the play rate doesn't flutter
+        tolerance /= 2.;
+    double playRate = Master_GetPlayRate(nullptr);
+    if (std::fabs(offset) < tolerance)
+    {
+        mCorrecting = false;
+        if (playRate != 1.)
+            setPlayRate(1.);
+    }
+    else if (
+        (sessionBeat < 0. || sessionBeat > 1.666)
+        && mLaunchStage != LAUNCH_STARTED
+        && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0
+    )
+    {
+        mCorrecting = true;
+        if (offset > 0. && playRate >= 1.)
+            setPlayRate(1. / PLAY_RATE_STEP);
+        else if (offset < 0. && playRate <= 1.)
+            setPlayRate(PLAY_RATE_STEP);
+    }
+}
+
+void Engine::setPlayRate(double rate)
+{
+    mPlayRateChanged = true;
+    CSurf_OnPlayRateChange(rate);
+}
 } // namespace reablink
