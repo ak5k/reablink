@@ -24,7 +24,7 @@ static const double BUFFER = 0.01;
 #define REALTIME
 #endif
 
-static bool Tick(Engine* engine, const TickInput& input, SessionState* session) REALTIME
+static bool Tick(Engine* engine, const TickInput& input, SessionState* session) noexcept REALTIME
 {
     return engine->tick(input, session);
 }
