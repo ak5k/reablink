@@ -6,8 +6,9 @@ set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR $ENV{ARCH})
 
 if($ENV{ARCH} STREQUAL "i686")
-    set(CMAKE_C_FLAGS -m32)
-    set(CMAKE_CXX_FLAGS -m32)
+    # The x87 unit keeps extra precision, so equal tempos could compare as different.
+    set(CMAKE_C_FLAGS "-m32 -msse2 -mfpmath=sse")
+    set(CMAKE_CXX_FLAGS "-m32 -msse2 -mfpmath=sse")
 elseif(NOT DEFINED ENV{TOOLCHAIN_PREFIX})
     message(FATAL_ERROR "The TOOLCHAIN_PREFIX environment variable is not set.")
 else()
