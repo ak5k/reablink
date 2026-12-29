@@ -16,6 +16,8 @@ struct PublishedFunction
 };
 
 // The ReaScript API as released in v0.5.7. Scripts depend on it: add functions, never change these.
+// Only a misleading parameter name may be corrected: scripts pass arguments by position. Keep suffixes such as Out,
+// which REAPER gives a meaning.
 static const PublishedFunction publishedFunctions[] = {
     {        "GetAudioBufferTimingInfo",   "void",      "int*,double*,double*",                "lenOut,srateOut,timeOut"},
     {                   "GetBeatAtTime", "double",             "double,double",                           "time,quantum"},
@@ -34,8 +36,8 @@ static const PublishedFunction publishedFunctions[] = {
     {               "GetTimelineOffset", "double",                          "",                                       ""},
     {                      "GetVersion", "double",                          "",                                       ""},
     {"SetBeatAtStartPlayingTimeRequest",   "void",             "double,double",                           "beat,quantum"},
-    {              "SetBeatAtTimeForce",   "void",      "double,double,double",                       "bpm,time,quantum"},
-    {            "SetBeatAtTimeRequest",   "void",      "double,double,double",                       "bpm,time,quantum"},
+    {              "SetBeatAtTimeForce",   "void",      "double,double,double",                      "beat,time,quantum"},
+    {            "SetBeatAtTimeRequest",   "void",      "double,double,double",                      "beat,time,quantum"},
     {     "SetCaptureTransportCommands",   "void",                      "bool",                                 "enable"},
     {                      "SetEnabled",   "void",                      "bool",                                 "enable"},
     {                 "SetLaunchOffset",   "void",                    "double",                                 "offset"},

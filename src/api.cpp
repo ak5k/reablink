@@ -445,7 +445,7 @@ void SetBeatAtTimeRequest(double beat, double time, double quantum)
 }
 
 const char* defstring_SetBeatAtTimeRequest =
-    "void\0double,double,double\0bpm,time,quantum\0"
+    "void\0double,double,double\0beat,time,quantum\0"
     "Attempt to map given beat to given time in "
     "context of given quantum.";
 
@@ -482,7 +482,7 @@ void SetBeatAtTimeForce(double beat, double time, double quantum)
 }
 
 const char* defstring_SetBeatAtTimeForce =
-    "void\0double,double,double\0bpm,time,quantum\0"
+    "void\0double,double,double\0beat,time,quantum\0"
     "Rudely re-map beat/time relationship for all "
     "peers in Link session.";
 

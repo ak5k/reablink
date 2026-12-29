@@ -20,7 +20,6 @@ REAPER renders its own audio, and an extension can only start its transport and 
 
 The published `Blink_*` functions don't change, so a few quirks stay:
 
-- `Blink_SetBeatAtTimeRequest` and `Blink_SetBeatAtTimeForce` call their first parameter `bpm`; it is a beat.
 - `Blink_SetCaptureTransportCommands` without Puppet sends play, pause and stop only to the Link session. REAPER's own transport doesn't react, so a script can start it in time.
 - `Blink_SetQuantum` lasts until the project's time signature changes.
 
