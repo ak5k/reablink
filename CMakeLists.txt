@@ -177,6 +177,9 @@ foreach(target ${OWNED_TARGETS})
                 $<$<CXX_COMPILER_ID:GNU>:-Wno-arith-conversion>
                 # REAPER and WDL expect a signed char, also on ARM.
                 $<$<PLATFORM_ID:Linux>:-fno-unsigned-char>
+                # Compilers from Ubuntu's amd64v3 packages, as on GitHub's runners,
+                # target CPUs with AVX2 by default. REAPER also runs on older CPUs.
+                $<$<AND:$<PLATFORM_ID:Linux>,$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},x86_64>>:-march=x86-64>
         )
     endif()
 endforeach()

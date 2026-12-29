@@ -93,6 +93,16 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Check that the plugin runs on CPUs without AVX
+        if: matrix.name == 'linux-x86_64' || matrix.name == 'linux-i686'
+        run: |
+          set -euo pipefail
+          disassembly="$(objdump -d --no-show-raw-insn build/reaper_*.so)"
+          if grep -m 5 -E ':\s+v[a-z]' <<< "$disassembly"; then
+            echo "::error::The plugin contains AVX instructions, which crash REAPER on older CPUs."
+            exit 1
+          fi
+
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
