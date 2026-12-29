@@ -586,7 +586,10 @@ void SetQuantum(double quantum)
 const char* defstring_SetQuantum =
     "void\0double\0quantum\0"
     "Set quantum. Usually this is set to length "
-    "of one measure/bar in quarter notes.";
+    "of one measure/bar in quarter notes. "
+    "Follows the project again when the time "
+    "signature at the play position or edit "
+    "cursor changes.";
 
 double GetQuantum()
 {
@@ -739,7 +742,10 @@ const char* defstring_SetCaptureTransportCommands =
     "When used with Master or Puppet mode "
     "enabled, provides better integration "
     "between REAPER and Link session transport "
-    "and tempos.";
+    "and tempos. Without Puppet, captured "
+    "commands change only the Link session, not "
+    "REAPER, so that a script can start REAPER "
+    "in time itself.";
 
 double GetVersion()
 {

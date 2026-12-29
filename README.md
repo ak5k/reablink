@@ -16,13 +16,6 @@ REAPER renders its own audio, and an extension can only start its transport and 
 
 ![ReaBlink Monitor next to another Link application](https://i.imgur.com/Q8PZUIk.gif)
 
-## API notes
-
-The published `Blink_*` functions don't change, so a few quirks stay:
-
-- `Blink_SetCaptureTransportCommands` without Puppet sends play, pause and stop only to the Link session. REAPER's own transport doesn't react, so a script can start it in time.
-- `Blink_SetQuantum` lasts until the project's time signature changes.
-
 ## Build and test
 
 Needs CMake 3.28 or later. The presets are `windows`, `macos` and `linux`:
