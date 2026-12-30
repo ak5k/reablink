@@ -6,8 +6,10 @@
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 #include <gtest/gtest.h>
+#include <chrono>
 #include <limits>
 #include <string.h>
+#include <thread>
 
 struct PublishedFunction
 {
@@ -97,13 +99,16 @@ protected:
         RunAudioHook(hook, true, length);
     }
 
+    bool runCommand(int command)
+    {
+        return ((bool (*)(int, int))fakeReaper.registered["hookcommand"])(command, 0);
+    }
+
     // Waits until the last buffer, one sample long, is old.
     void stopAudio()
     {
         runBuffer(1);
-        double time = get<double()>("GetClockNow")();
-        while (get<double()>("GetClockNow")() < time + 0.002)
-            continue;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 };
 
@@ -194,6 +199,16 @@ TEST_F(ApiTest, TickUsesTheClockOnceAudioStops)
     get<void()>("StartStop")();
     RunTimer();
     EXPECT_GE(get<double()>("GetTimeForPlaying")(), time);
+    EXPECT_LE(get<double()>("GetTimeForPlaying")(), get<double()>("GetClockNow")());
+}
+
+TEST_F(ApiTest, TickUsesTheClockAsSoonAsReaperClosesAudio)
+{
+    get<void(bool)>("SetEnabled")(true);
+    runBuffer(48000);
+    fakeReaper.isAudioRunning = false;
+    get<void()>("StartStop")();
+    RunTimer();
     EXPECT_LE(get<double()>("GetTimeForPlaying")(), get<double()>("GetClockNow")());
 }
 
@@ -291,13 +306,12 @@ TEST_F(ApiTest, CapturingTwiceRegistersOneHook)
 TEST_F(ApiTest, CommandsAreCapturedOnlyWhileEnabled)
 {
     get<void(bool)>("SetCaptureTransportCommands")(true);
-    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
-    EXPECT_FALSE(onCommand(40044, 0));
+    EXPECT_FALSE(runCommand(40044));
     get<void(bool)>("SetEnabled")(true);
-    EXPECT_TRUE(onCommand(40044, 0)); // play/stop
-    EXPECT_TRUE(onCommand(1016, 0));  // stop
-    EXPECT_TRUE(onCommand(41129, 0)); // tempo up
-    EXPECT_FALSE(onCommand(1013, 0)); // record
+    EXPECT_TRUE(runCommand(40044)); // play/stop
+    EXPECT_TRUE(runCommand(1016));  // stop
+    EXPECT_TRUE(runCommand(41129)); // tempo up
+    EXPECT_FALSE(runCommand(1013)); // record
 }
 
 TEST_F(ApiTest, CapturedCommandsWorkWithoutAudio)
@@ -305,17 +319,16 @@ TEST_F(ApiTest, CapturedCommandsWorkWithoutAudio)
     get<void(bool)>("SetCaptureTransportCommands")(true);
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
-    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
     RunTimer();
 
-    EXPECT_TRUE(onCommand(1007, 0)); // play
+    EXPECT_TRUE(runCommand(1007)); // play
     RunTimer();
     EXPECT_EQ(fakeReaper.playState, 1);
     EXPECT_EQ(fakeReaper.playCount, 1); // opens the audio device
-    EXPECT_TRUE(onCommand(1016, 0));    // stop
+    EXPECT_TRUE(runCommand(1016));      // stop
     RunTimer();
     EXPECT_EQ(fakeReaper.playState, 0);
-    EXPECT_TRUE(onCommand(41135, 0)); // tempo up by 10
+    EXPECT_TRUE(runCommand(41135)); // tempo up by 10
     RunTimer();
     EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-9);
 }
@@ -327,18 +340,25 @@ TEST_F(ApiTest, PlayWhilePlayingIsLeftToReaper)
     get<void(bool)>("SetEnabled")(true);
     get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
     fakeReaper.playState = 1;
-    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
-    EXPECT_FALSE(onCommand(1007, 0)); // REAPER restarts from the edit cursor
+    EXPECT_FALSE(runCommand(1007)); // REAPER restarts from the edit cursor
 }
 
-TEST_F(ApiTest, PlayWaitsForTheLaunchWhileTheSessionPlays)
+// For example, while another program uses the audio device
+static void IgnorePlay()
+{
+}
+
+TEST_F(ApiTest, PlayStartsAReaperThatDidNotLaunch)
 {
     get<void(bool)>("SetCaptureTransportCommands")(true);
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
     get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
-    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
-    EXPECT_TRUE(onCommand(1007, 0));
+    OnPlayButton = IgnorePlay;
+    RunTimer();
+    RunTimer();
+    EXPECT_TRUE(get<bool()>("GetPlaying")());
+    EXPECT_FALSE(runCommand(1007));
 }
 
 TEST_F(ApiTest, PlayWithoutPuppetNeverReachesReaper)
@@ -347,10 +367,9 @@ TEST_F(ApiTest, PlayWithoutPuppetNeverReachesReaper)
     get<void(bool)>("SetEnabled")(true);
     double startTime = get<double()>("GetClockNow")();
     get<void(bool, double)>("SetPlaying")(true, startTime);
-    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
-    EXPECT_TRUE(onCommand(1007, 0));
+    EXPECT_TRUE(runCommand(1007));
     fakeReaper.playState = 1; // started by a script
-    EXPECT_TRUE(onCommand(1007, 0));
+    EXPECT_TRUE(runCommand(1007));
     RunTimer();
     EXPECT_TRUE(get<bool()>("GetPlaying")());
     EXPECT_NEAR(get<double()>("GetTimeForPlaying")(), startTime, 1e-5); // the session doesn't restart
@@ -405,7 +424,8 @@ TEST_F(ApiTest, OddTemposChangeNothing)
 {
     get<void(double)>("SetQuantum")(4.); // begins the session
     double tempo = get<double()>("GetTempo")();
-    for (double number : {oddNumbers[0], oddNumbers[1], oddNumbers[2]})
+    double infinity = std::numeric_limits<double>::infinity();
+    for (double number : {std::numeric_limits<double>::quiet_NaN(), infinity, -infinity})
     {
         SCOPED_TRACE(number);
         get<void(double)>("SetTempo")(number);

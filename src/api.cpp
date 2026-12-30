@@ -23,6 +23,10 @@
 #define MIN_QUANTUM  1e-6 // beats, Link's resolution
 #define MAX_QUANTUM  1e4  // beats; REAPER's longest measure, 255/1, has 1020
 
+// Ends of function descriptions
+#define IGNORES_BAD_NUMBERS  " Does nothing when a number is not finite or out of range."
+#define ZERO_FOR_BAD_NUMBERS " Returns 0 when a number is not finite or out of range."
+
 namespace reablink
 {
 // REAPER's action IDs
@@ -57,8 +61,9 @@ public:
     Engine engine;
 };
 
-// The first setter creates the session, so an unused ReaBlink starts no threads. Setters belong to
-// the main thread. Getters work on any thread and return defaults while there is no session.
+// The first setter that needs the session creates it, so an unused ReaBlink starts no threads. Setters
+// belong to the main thread. Getters work on any thread and return defaults while there is no session;
+// only GetTempo then needs the main thread.
 static std::unique_ptr<LinkSession> ownedLinkSession;
 static std::atomic<LinkSession*> linkSession{nullptr}; // the owned one, or null
 
@@ -124,7 +129,7 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     std::chrono::microseconds now = linkClock.micros();
     double bufferTime = timing.sampleRate > 0. ? timing.length / timing.sampleRate : 0.;
     double nextBufferTime = timing.startTime + bufferTime;
-    if (MicrosToDouble(now) - nextBufferTime >= MAX_LATE_BUFFERS * bufferTime)
+    if (Audio_IsRunning() == 0 || MicrosToDouble(now) - nextBufferTime >= MAX_LATE_BUFFERS * bufferTime)
     {
         // No audio runs, for example because REAPER closed the device in the background. The session
         // can still change the tempo and start REAPER, which opens the device: schedule for now.
@@ -300,7 +305,9 @@ const char* defstring_SetEnabled =
     "void\0bool\0enable\0"
     "Enable/disable Blink. In Blink methods "
     "transport, tempo and timeline refer "
-    "to Link session, not local REAPER instance.";
+    "to Link session, not local REAPER instance. "
+    "Stays disabled when REAPER refuses the audio "
+    "hook or the timer, see Blink_GetEnabled.";
 
 /*! @brief: Is start/stop synchronization enabled?
  *  Thread-safe: yes
@@ -402,7 +409,7 @@ void SetTempoAtTime(double bpm, double time)
 const char* defstring_SetTempoAtTime =
     "void\0double,double\0bpm,time\0"
     "Set tempo to given bpm value, taking effect (heard from speakers)"
-    "at given wall clock time.";
+    "at given wall clock time." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Set the timeline tempo to the given
  * bpm value.
@@ -414,7 +421,7 @@ void SetTempo(double bpm)
 
 const char* defstring_SetTempo =
     "void\0double\0bpm\0"
-    "Set timeline tempo to given bpm value.";
+    "Set timeline tempo to given bpm value." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Get the beat value corresponding to
  * the given time for the given quantum.
@@ -438,7 +445,7 @@ double GetBeatAtTime(double time, double quantum)
 const char* defstring_GetBeatAtTime =
     "double\0double,double\0time,quantum\0"
     "Get session beat value corresponding to given "
-    "time for given quantum.";
+    "time for given quantum." ZERO_FOR_BAD_NUMBERS;
 
 /*! @brief: Get the session phase at the given
  * time for the given quantum.
@@ -462,7 +469,7 @@ double GetPhaseAtTime(double time, double quantum)
 const char* defstring_GetPhaseAtTime =
     "double\0double,double\0time,quantum\0"
     "Get session phase at given time for given "
-    "quantum.";
+    "quantum." ZERO_FOR_BAD_NUMBERS;
 
 /*! @brief: Get the time at which the given beat
  * occurs for the given quantum.
@@ -482,7 +489,7 @@ double GetTimeAtBeat(double beat, double quantum)
 const char* defstring_GetTimeAtBeat =
     "double\0double,double\0beat,quantum\0"
     "Get time at which given beat occurs for given "
-    "quantum.";
+    "quantum." ZERO_FOR_BAD_NUMBERS;
 
 /*! @brief: Attempt to map the given beat to the
  * given time in the context of the given quantum.
@@ -531,7 +538,7 @@ void SetBeatAtTimeRequest(double beat, double time, double quantum)
 const char* defstring_SetBeatAtTimeRequest =
     "void\0double,double,double\0beat,time,quantum\0"
     "Attempt to map given beat to given time in "
-    "context of given quantum.";
+    "context of given quantum." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Rudely re-map the beat/time
  * relationship for all peers in a session.
@@ -571,7 +578,7 @@ void SetBeatAtTimeForce(double beat, double time, double quantum)
 const char* defstring_SetBeatAtTimeForce =
     "void\0double,double,double\0beat,time,quantum\0"
     "Rudely re-map beat/time relationship for all "
-    "peers in Link session.";
+    "peers in Link session." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Set if transport should be playing or
  * stopped, taking effect at the given time.
@@ -589,7 +596,7 @@ void SetPlaying(bool playing, double time)
 const char* defstring_SetPlaying =
     "void\0bool,double\0playing,time\0"
     "Set if transport should be playing or "
-    "stopped, taking effect at given time.";
+    "stopped, taking effect at given time." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Is transport playing? */
 bool GetPlaying()
@@ -637,7 +644,7 @@ const char* defstring_SetBeatAtStartPlayingTimeRequest =
     "given beat to time when transport is "
     "starting to play in context of given "
     "quantum. This function evaluates to a "
-    "no-op if GetPlaying() equals false.";
+    "no-op if GetPlaying() equals false." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Convenience function to start or stop
  * transport at a given time and attempt to map
@@ -661,7 +668,7 @@ const char* defstring_SetPlayingAndBeatAtTimeRequest =
     "Convenience function to start or stop "
     "transport at given time and attempt "
     "to map given beat to this time in context "
-    "of given quantum.";
+    "of given quantum." IGNORES_BAD_NUMBERS;
 
 void StartStop()
 {
@@ -691,7 +698,7 @@ const char* defstring_SetQuantum =
     "of one measure/bar in quarter notes. "
     "Follows the project again when the time "
     "signature at the play position or edit "
-    "cursor changes.";
+    "cursor changes." IGNORES_BAD_NUMBERS;
 
 double GetQuantum()
 {
@@ -713,7 +720,7 @@ void SetLaunchOffset(double offset)
 const char* defstring_SetLaunchOffset =
     "void\0double\0offset\0"
     "Set launch offset. This is used to compensate for possible constant REAPER "
-    "transport launch delay, if such exists.";
+    "transport launch delay, if such exists." IGNORES_BAD_NUMBERS;
 
 void SetMaster(bool enable)
 {
@@ -784,7 +791,9 @@ static bool OnCommand(int command, int flag)
     switch (command)
     {
     case COMMAND_PLAY:
-        if (GetPuppet() && (GetPlayState() & 1) != 0) // REAPER restarts from the edit cursor
+        // With Puppet, a playing REAPER restarts from the edit cursor. One that is stopped although
+        // the session plays failed to launch, and only its own command can still start it.
+        if (GetPuppet() && (GetPlaying() || (GetPlayState() & 1) != 0))
             return false;
         if (!GetPlaying())
             session->engine.requestStart();

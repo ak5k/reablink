@@ -461,6 +461,11 @@ static int Fakeplugin_register(const char* name, void* pointer)
     return 1;
 }
 
+static int FakeAudio_IsRunning()
+{
+    return fakeReaper.isAudioRunning ? 1 : 0;
+}
+
 static int FakeAudio_RegHardwareHook(bool isAdd, audio_hook_register_t* hook)
 {
     if (isAdd && fakeReaper.audioHookFails)
@@ -531,6 +536,7 @@ void ResetFakeReaper()
 #define FAKE(name) name = Unchecked<Fake##name>::call
     FAKE(AddProjectMarker2);
     FAKE(AddRemoveReaScript);
+    FAKE(Audio_IsRunning);
     FAKE(Audio_RegHardwareHook);
     FAKE(CSurf_OnPlayRateChange);
     FAKE(CountProjectMarkers);

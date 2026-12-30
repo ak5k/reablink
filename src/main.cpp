@@ -26,6 +26,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
     const ApiImport imports[] = {
         REQUIRED_API(AddProjectMarker2),
         REQUIRED_API(AddRemoveReaScript),
+        REQUIRED_API(Audio_IsRunning),
         REQUIRED_API(Audio_RegHardwareHook),
         REQUIRED_API(CSurf_OnPlayRateChange),
         REQUIRED_API(CountProjectMarkers),

@@ -61,6 +61,7 @@ struct FakeReaper
     int registerCount = 0;
     int audioHookCount = 0;
     bool audioHookFails = false;
+    bool isAudioRunning = true;
     struct audio_hook_register_t* audioHook = nullptr;
     int timerCount = 0;
     bool timerFails = false;
