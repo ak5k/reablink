@@ -343,6 +343,7 @@ static const double oddQuantums[] = {
 
 TEST_F(ApiTest, OddTemposChangeNothing)
 {
+    get<void(double)>("SetQuantum")(4.); // begins the session
     double tempo = get<double()>("GetTempo")();
     for (double number : {oddNumbers[0], oddNumbers[1], oddNumbers[2]})
     {
@@ -374,6 +375,7 @@ TEST_F(ApiTest, TempoIsLimitedToLinksRange)
 
 TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
 {
+    get<void(double)>("SetQuantum")(4.); // begins the session
     double tempo = get<double()>("GetTempo")();
     double beat = get<double(double, double)>("GetBeatAtTime")(10., 4.);
     auto expectNoChange = [&]
@@ -449,4 +451,33 @@ TEST_F(ApiTest, LargestNumbersStillWork)
     get<void(double, double, double)>("SetBeatAtTimeForce")(-1e10, 1e10, 1e4);
     EXPECT_NEAR(get<double(double, double)>("GetBeatAtTime")(1e10, 1e4), -1e10, 1e-3);
     EXPECT_NEAR(get<double(double, double)>("GetTimeAtBeat")(-1e10, 1e4), 1e10, 1e-3);
+}
+
+TEST_F(ApiTest, GettersDontCreateTheSession)
+{
+    fakeReaper.projectBpm = 90.;
+    int length = 0;
+    double sampleRate = 0.;
+    double startTime = 0.;
+    get<void(int*, double*, double*)>("GetAudioBufferTimingInfo")(&length, &sampleRate, &startTime);
+    EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(1., 4.), 0.);
+    EXPECT_GT(get<double()>("GetClockNow")(), 0.);
+    EXPECT_FALSE(get<bool()>("GetEnabled")());
+    EXPECT_FALSE(get<bool()>("GetMaster")());
+    EXPECT_EQ(get<int()>("GetNumPeers")(), 0);
+    EXPECT_EQ(get<double(double, double)>("GetPhaseAtTime")(1., 4.), 0.);
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+    EXPECT_FALSE(get<bool()>("GetPuppet")());
+    EXPECT_EQ(get<double()>("GetQuantum")(), 4.);
+    EXPECT_FALSE(get<bool()>("GetStartStopSyncEnabled")());
+    EXPECT_EQ(get<double()>("GetTempo")(), 90.);
+    EXPECT_EQ(get<double(double, double)>("GetTimeAtBeat")(1., 4.), 0.);
+    EXPECT_EQ(get<double()>("GetTimeForPlaying")(), 0.);
+    EXPECT_EQ(get<double()>("GetTimelineOffset")(), 0.);
+    get<void()>("StartStop")(); // nothing to start yet
+
+    fakeReaper.projectBpm = 100.;
+    get<void(double)>("SetQuantum")(3.);
+    fakeReaper.projectBpm = 110.;
+    EXPECT_EQ(get<double()>("GetTempo")(), 100.); // the session began with the setter
 }
