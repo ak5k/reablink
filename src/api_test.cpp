@@ -5,6 +5,7 @@
 #include <WDL/wdltypes.h>
 #include <reaper_plugin.h>
 #include <gtest/gtest.h>
+#include <limits>
 #include <string.h>
 
 struct PublishedFunction
@@ -318,4 +319,134 @@ TEST_F(ApiTest, ModesAndQuantumRoundTrip)
     EXPECT_TRUE(get<bool()>("GetMaster")());
     get<void(double)>("SetQuantum")(3.);
     EXPECT_EQ(get<double()>("GetQuantum")(), 3.);
+}
+
+// Numbers that a script can pass by mistake
+static const double oddNumbers[] = {
+    std::numeric_limits<double>::quiet_NaN(),
+    std::numeric_limits<double>::infinity(),
+    -std::numeric_limits<double>::infinity(),
+    1e300,
+    -1e300,
+    1e13, // seconds, more than 64 bits of microseconds hold
+};
+
+static const double oddQuantums[] = {
+    std::numeric_limits<double>::quiet_NaN(),
+    std::numeric_limits<double>::infinity(),
+    1e300,
+    1e9,
+    1e-9, // less than Link's resolution
+    0.,
+    -4.,
+};
+
+TEST_F(ApiTest, OddTemposChangeNothing)
+{
+    double tempo = get<double()>("GetTempo")();
+    for (double number : {oddNumbers[0], oddNumbers[1], oddNumbers[2]})
+    {
+        SCOPED_TRACE(number);
+        get<void(double)>("SetTempo")(number);
+        get<void(double, double)>("SetTempoAtTime")(number, 1.);
+        EXPECT_EQ(get<double()>("GetTempo")(), tempo);
+    }
+}
+
+TEST_F(ApiTest, TempoIsLimitedToLinksRange)
+{
+    double tempos[][2] = {
+        {5000., 999.},
+        {1e300, 999.},
+        {   1.,  20.},
+        {   0.,  20.},
+        {  -1.,  20.}
+    };
+    for (double* tempo : tempos)
+    {
+        SCOPED_TRACE(tempo[0]);
+        reablink::Shutdown(); // Link repeats an earlier tempo for a moment, so each one gets its own session
+        reablink::Init();
+        get<void(double)>("SetTempo")(tempo[0]);
+        EXPECT_EQ(get<double()>("GetTempo")(), tempo[1]);
+    }
+}
+
+TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
+{
+    double tempo = get<double()>("GetTempo")();
+    double beat = get<double(double, double)>("GetBeatAtTime")(10., 4.);
+    auto expectNoChange = [&]
+    {
+        EXPECT_EQ(get<double()>("GetTempo")(), tempo);
+        EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(10., 4.), beat);
+        EXPECT_FALSE(get<bool()>("GetPlaying")());
+    };
+    for (double number : oddNumbers)
+    {
+        SCOPED_TRACE(number);
+        get<void(double, double)>("SetTempoAtTime")(90., number);
+        get<void(double, double, double)>("SetBeatAtTimeRequest")(number, 1., 4.);
+        get<void(double, double, double)>("SetBeatAtTimeRequest")(1., number, 4.);
+        get<void(double, double, double)>("SetBeatAtTimeForce")(number, 1., 4.);
+        get<void(double, double, double)>("SetBeatAtTimeForce")(1., number, 4.);
+        get<void(bool, double)>("SetPlaying")(true, number);
+        get<void(bool, double, double, double)>("SetPlayingAndBeatAtTimeRequest")(true, number, 1., 4.);
+        get<void(bool, double, double, double)>("SetPlayingAndBeatAtTimeRequest")(true, 1., number, 4.);
+        expectNoChange();
+    }
+    for (double quantum : oddQuantums)
+    {
+        SCOPED_TRACE(quantum);
+        get<void(double, double, double)>("SetBeatAtTimeRequest")(1., 1., quantum);
+        get<void(double, double, double)>("SetBeatAtTimeForce")(1., 1., quantum);
+        get<void(bool, double, double, double)>("SetPlayingAndBeatAtTimeRequest")(true, 1., 1., quantum);
+        expectNoChange();
+    }
+    get<void(bool, double)>("SetPlaying")(true, 1.);
+    for (double number : oddNumbers)
+        get<void(double, double)>("SetBeatAtStartPlayingTimeRequest")(number, 4.);
+    for (double quantum : oddQuantums)
+        get<void(double, double)>("SetBeatAtStartPlayingTimeRequest")(1., quantum);
+    EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(10., 4.), beat);
+}
+
+TEST_F(ApiTest, GettersReturnZeroForOddNumbers)
+{
+    get<void(double, double, double)>("SetBeatAtTimeForce")(1., 1., 4.);
+    for (double number : oddNumbers)
+    {
+        SCOPED_TRACE(number);
+        EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(number, 4.), 0.);
+        EXPECT_EQ(get<double(double, double)>("GetPhaseAtTime")(number, 4.), 0.);
+        EXPECT_EQ(get<double(double, double)>("GetTimeAtBeat")(number, 4.), 0.);
+    }
+    for (double quantum : oddQuantums)
+    {
+        SCOPED_TRACE(quantum);
+        EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(1.1, quantum), 0.);
+        EXPECT_EQ(get<double(double, double)>("GetPhaseAtTime")(1.1, quantum), 0.);
+        EXPECT_EQ(get<double(double, double)>("GetTimeAtBeat")(1.1, quantum), 0.);
+    }
+    EXPECT_NE(get<double(double, double)>("GetBeatAtTime")(1.1, 4.), 0.);
+    EXPECT_NE(get<double(double, double)>("GetPhaseAtTime")(1.1, 4.), 0.);
+    EXPECT_NE(get<double(double, double)>("GetTimeAtBeat")(1.1, 4.), 0.);
+}
+
+TEST_F(ApiTest, OddQuantumsAreIgnored)
+{
+    get<void(double)>("SetQuantum")(3.);
+    for (double quantum : oddQuantums)
+    {
+        SCOPED_TRACE(quantum);
+        get<void(double)>("SetQuantum")(quantum);
+        EXPECT_EQ(get<double()>("GetQuantum")(), 3.);
+    }
+}
+
+TEST_F(ApiTest, LargestNumbersStillWork)
+{
+    get<void(double, double, double)>("SetBeatAtTimeForce")(-1e10, 1e10, 1e4);
+    EXPECT_NEAR(get<double(double, double)>("GetBeatAtTime")(1e10, 1e4), -1e10, 1e-3);
+    EXPECT_NEAR(get<double(double, double)>("GetTimeAtBeat")(-1e10, 1e4), 1e10, 1e-3);
 }

@@ -18,6 +18,11 @@
 #define MAX_LATE_BUFFERS    8    // buffer lengths, as some drivers ask for several buffers in a row
 #define DEFAULT_BUFFER_TIME 0.01 // seconds, while no audio runs
 
+// Limits for the numbers that scripts pass
+#define MAX_POSITION 1e10 // seconds or beats, so that Link's 64 bit microseconds and microbeats don't overflow
+#define MIN_QUANTUM  1e-6 // beats, Link's resolution
+#define MAX_QUANTUM  1e4  // beats; REAPER's longest measure, 255/1, has 1020
+
 namespace reablink
 {
 // REAPER's action IDs
@@ -84,6 +89,17 @@ static std::chrono::microseconds DoubleToMicros(double time)
 static double MicrosToDouble(std::chrono::microseconds time)
 {
     return std::chrono::duration<double>(time).count();
+}
+
+// Both are false for NaN.
+static bool IsPosition(double secondsOrBeats)
+{
+    return std::fabs(secondsOrBeats) <= MAX_POSITION;
+}
+
+static bool IsQuantum(double quantum)
+{
+    return quantum >= MIN_QUANTUM && quantum <= MAX_QUANTUM;
 }
 
 static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
@@ -342,25 +358,12 @@ const char* defstring_GetTempo =
     "Minute.";
 
 /*! @brief: Set the timeline tempo to the given
- * bpm value.
- */
-void SetTempo(double bpm)
-{
-    auto sessionState = GetLinkSession()->link.captureAppSessionState();
-    sessionState.setTempo(bpm, GetLinkSession()->link.clock().micros());
-    GetLinkSession()->link.commitAppSessionState(sessionState);
-    GetLinkSession()->engine.followSessionTempo();
-}
-
-const char* defstring_SetTempo =
-    "void\0double\0bpm\0"
-    "Set timeline tempo to given bpm value.";
-
-/*! @brief: Set the timeline tempo to the given
  * bpm value, taking effect at the given time.
  */
 void SetTempoAtTime(double bpm, double time)
 {
+    if (!std::isfinite(bpm) || !IsPosition(time))
+        return;
     auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.setTempo(bpm, DoubleToMicros(time));
     GetLinkSession()->link.commitAppSessionState(sessionState);
@@ -371,6 +374,18 @@ const char* defstring_SetTempoAtTime =
     "void\0double,double\0bpm,time\0"
     "Set tempo to given bpm value, taking effect (heard from speakers)"
     "at given wall clock time.";
+
+/*! @brief: Set the timeline tempo to the given
+ * bpm value.
+ */
+void SetTempo(double bpm)
+{
+    SetTempoAtTime(bpm, GetClockNow());
+}
+
+const char* defstring_SetTempo =
+    "void\0double\0bpm\0"
+    "Set timeline tempo to given bpm value.";
 
 /*! @brief: Get the beat value corresponding to
  * the given time for the given quantum.
@@ -385,6 +400,8 @@ const char* defstring_SetTempoAtTime =
  */
 double GetBeatAtTime(double time, double quantum)
 {
+    if (!IsPosition(time) || !IsQuantum(quantum))
+        return 0.;
     return GetLinkSession()->link.captureAppSessionState().beatAtTime(DoubleToMicros(time), quantum);
 }
 
@@ -406,6 +423,8 @@ const char* defstring_GetBeatAtTime =
  */
 double GetPhaseAtTime(double time, double quantum)
 {
+    if (!IsPosition(time) || !IsQuantum(quantum))
+        return 0.;
     return GetLinkSession()->link.captureAppSessionState().phaseAtTime(DoubleToMicros(time), quantum);
 }
 
@@ -423,6 +442,8 @@ const char* defstring_GetPhaseAtTime =
  */
 double GetTimeAtBeat(double beat, double quantum)
 {
+    if (!IsPosition(beat) || !IsQuantum(quantum))
+        return 0.;
     return MicrosToDouble(GetLinkSession()->link.captureAppSessionState().timeAtBeat(beat, quantum));
 }
 
@@ -467,6 +488,8 @@ const char* defstring_GetTimeAtBeat =
  */
 void SetBeatAtTimeRequest(double beat, double time, double quantum)
 {
+    if (!IsPosition(beat) || !IsPosition(time) || !IsQuantum(quantum))
+        return;
     auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.requestBeatAtTime(beat, DoubleToMicros(time), quantum);
     GetLinkSession()->link.commitAppSessionState(sessionState);
@@ -504,6 +527,8 @@ const char* defstring_SetBeatAtTimeRequest =
  */
 void SetBeatAtTimeForce(double beat, double time, double quantum)
 {
+    if (!IsPosition(beat) || !IsPosition(time) || !IsQuantum(quantum))
+        return;
     auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.forceBeatAtTime(beat, DoubleToMicros(time), quantum);
     GetLinkSession()->link.commitAppSessionState(sessionState);
@@ -519,6 +544,8 @@ const char* defstring_SetBeatAtTimeForce =
  */
 void SetPlaying(bool playing, double time)
 {
+    if (!IsPosition(time))
+        return;
     auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.setIsPlaying(playing, DoubleToMicros(time));
     GetLinkSession()->link.commitAppSessionState(sessionState);
@@ -559,6 +586,8 @@ const char* defstring_GetTimeForPlaying =
  */
 void SetBeatAtStartPlayingTimeRequest(double beat, double quantum)
 {
+    if (!IsPosition(beat) || !IsQuantum(quantum))
+        return;
     auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.requestBeatAtStartPlayingTime(beat, quantum);
     GetLinkSession()->link.commitAppSessionState(sessionState);
@@ -579,6 +608,8 @@ const char* defstring_SetBeatAtStartPlayingTimeRequest =
  */
 void SetPlayingAndBeatAtTimeRequest(bool playing, double time, double beat, double quantum)
 {
+    if (!IsPosition(time) || !IsPosition(beat) || !IsQuantum(quantum))
+        return;
     auto sessionState = GetLinkSession()->link.captureAppSessionState();
     sessionState.setIsPlayingAndRequestBeatAtTime(playing, DoubleToMicros(time), beat, quantum);
     GetLinkSession()->link.commitAppSessionState(sessionState);
@@ -608,6 +639,8 @@ const char* defstring_StartStop =
 
 void SetQuantum(double quantum)
 {
+    if (!IsQuantum(quantum))
+        return;
     GetLinkSession()->engine.setQuantum(quantum);
 }
 
@@ -630,6 +663,8 @@ const char* defstring_GetQuantum =
 
 void SetLaunchOffset(double offset)
 {
+    if (!IsPosition(offset))
+        return;
     GetLinkSession()->engine.setLaunchOffset(offset);
 }
 
