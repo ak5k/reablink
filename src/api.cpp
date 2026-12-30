@@ -58,6 +58,7 @@ static std::mutex linkSessionGuard;
 
 static bool isRunning{false};
 static bool isCapturingCommands{false};
+static std::atomic<bool> isStartStopSyncEnabled{false}; // applies to Link only while it is enabled
 static UINT_PTR timerId{0};
 
 static BufferTimingFeed bufferTimingFeed; // written by the audio thread
@@ -213,6 +214,15 @@ const char* defstring_GetEnabled =
     "bool\0\0\0"
     "Is Blink currently enabled?";
 
+static void StopLocalSession(LinkSession* session)
+{
+    ableton::Link::SessionState state = session->link.captureAppSessionState();
+    if (!state.isPlaying())
+        return;
+    state.setIsPlaying(false, session->link.clock().micros());
+    session->link.commitAppSessionState(state);
+}
+
 /*! @brief Enable/disable Link.
  *  Thread-safe: no, main thread only: the timer belongs to the calling thread
  *  Realtime-safe: no
@@ -224,11 +234,15 @@ void SetEnabled(bool enable)
     isRunning = enable;
 
     LinkSession* session = GetLinkSession();
-    session->link.enable(enable);
     if (enable)
     {
+        // Nothing from before may start REAPER.
+        StopLocalSession(session);
+        session->engine.release();
         Audio_RegHardwareHook(true, &audioHook);
         timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
+        session->link.enableStartStopSync(isStartStopSyncEnabled);
+        session->link.enable(true);
     }
     else
     {
@@ -236,6 +250,11 @@ void SetEnabled(bool enable)
         timerId = 0;
         Audio_RegHardwareHook(false, &audioHook);
         session->engine.release();
+        // Link leaves the session on another thread, possibly after it has handled this stop, so
+        // the peers keep playing only because start/stop sync is off by then.
+        session->link.enableStartStopSync(false);
+        session->link.enable(false);
+        StopLocalSession(session);
     }
 }
 
@@ -251,7 +270,7 @@ const char* defstring_SetEnabled =
  */
 bool GetStartStopSyncEnabled()
 {
-    return GetLinkSession()->link.isStartStopSyncEnabled();
+    return isStartStopSyncEnabled;
 }
 
 const char* defstring_GetStartStopSyncEnabled =
@@ -264,7 +283,9 @@ const char* defstring_GetStartStopSyncEnabled =
  */
 void SetStartStopSyncEnabled(bool enable)
 {
-    GetLinkSession()->link.enableStartStopSync(enable);
+    isStartStopSyncEnabled = enable;
+    if (isRunning)
+        GetLinkSession()->link.enableStartStopSync(enable);
 }
 
 const char* defstring_SetStartStopSyncEnabled =
@@ -868,6 +889,7 @@ void Shutdown()
         Audio_RegHardwareHook(false, &audioHook);
         isRunning = false;
     }
+    isStartStopSyncEnabled = false;
     plugin_register("-projectconfig", &projectExtension);
     RegisterApi(false);
     delete linkSession.exchange(nullptr);

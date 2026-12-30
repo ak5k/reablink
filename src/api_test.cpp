@@ -189,6 +189,33 @@ TEST_F(ApiTest, EnablingTwiceIsTheSameAsOnce)
     EXPECT_EQ(fakeReaper.timerCount, 0);
 }
 
+TEST_F(ApiTest, DisablingStopsTheLocalSession)
+{
+    get<void(bool)>("SetEnabled")(true);
+    get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
+    get<void(bool)>("SetEnabled")(false);
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+}
+
+TEST_F(ApiTest, EnablingDropsWhatWasRequestedBefore)
+{
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void()>("StartStop")();
+    get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+    RunTimer();
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+    EXPECT_EQ(fakeReaper.playCount, 0);
+}
+
+TEST_F(ApiTest, StartStopSyncIsKeptWhileDisabled)
+{
+    EXPECT_FALSE(get<bool()>("GetStartStopSyncEnabled")());
+    get<void(bool)>("SetStartStopSyncEnabled")(true);
+    EXPECT_TRUE(get<bool()>("GetStartStopSyncEnabled")());
+}
+
 TEST_F(ApiTest, CapturingTwiceRegistersOneHook)
 {
     int count = fakeReaper.registerCount;
