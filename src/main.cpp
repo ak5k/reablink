@@ -48,7 +48,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(GetMediaItemInfo_Value),
         REQUIRED_API(GetMediaItem_Track),
         REQUIRED_API(GetOutputLatency),
-        REQUIRED_API(GetPlayPosition),
         REQUIRED_API(GetPlayPosition2),
         REQUIRED_API(GetPlayState),
         REQUIRED_API(GetPlayStateEx),

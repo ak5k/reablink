@@ -149,7 +149,10 @@ static int FakeGetPlayState()
 
 static double FakeGetPlayPosition()
 {
-    return fakeReaper.playPosition;
+    double lag = std::max(fakeReaper.outputLatency, 0.01) * fakeReaper.playRate; // at least one buffer
+    if (fakeReaper.sinceJump < lag)
+        return fakeReaper.jumpEnd - (lag - fakeReaper.sinceJump);
+    return fakeReaper.playPosition - lag;
 }
 
 static double FakeGetPlayPosition2()
@@ -765,7 +768,10 @@ static void Advance(FakeProject* project, double seconds)
     double wait = std::min(seconds, project->startDelay);
     project->startDelay -= wait;
     seconds -= wait;
+    if (seconds <= 0.) // no audio yet
+        return;
     project->playPosition += seconds * project->playRate;
+    project->sinceJump += seconds * project->playRate;
     project->nextBlockPosition = project->playPosition;
     if (project->queuedRegion == 0)
         return;
@@ -775,7 +781,11 @@ static void Advance(FakeProject* project, double seconds)
             continue;
         for (const FakeRegion& target : project->regions)
             if (target.id == project->queuedRegion)
-                project->playPosition = target.start + project->playPosition - current.end;
+            {
+                project->sinceJump = project->playPosition - current.end;
+                project->jumpEnd = current.end;
+                project->playPosition = target.start + project->sinceJump;
+            }
         project->nextBlockPosition = project->playPosition;
         project->queuedRegion = 0;
         return;

@@ -46,6 +46,8 @@ struct FakeProject
     double playPosition = 0.;
     double nextBlockPosition = 0.; // stays at the previous playback's value until audio runs
     double cursor = 0.;
+    double jumpEnd = 0.;    // of the region that playback left last
+    double sinceJump = 1.;  // in project time
     double startDelay = 0.; // until the first buffer that begins after OnPlayButton
     double playRate = 1.;
     double length = 0.;
@@ -56,9 +58,10 @@ struct FakeProject
 };
 
 // Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
-// playback starts in the next audio buffer, GetPlayPosition2 lags behind a start, a 0/0 time signature removes the
-// marker's own one, the first marker of a project brings one with the project's tempo at 0 s, a tempo change keeps the
-// cursor and later markers and regions at their musical position, and a project keeps playing when another tab is
+// playback starts in the next audio buffer, GetPlayPosition2 lags behind a start,
+// GetPlayPosition follows it by the output latency, also across a jump between regions, a 0/0 time signature removes
+// the marker's own one, the first marker of a project brings one with the project's tempo at 0 s, a tempo change keeps
+// the cursor and later markers and regions at their musical position, and a project keeps playing when another tab is
 // shown. The project in the current tab is the base, so tests reach it directly.
 struct FakeReaper : FakeProject
 {

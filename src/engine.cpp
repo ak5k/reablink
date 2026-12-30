@@ -69,9 +69,9 @@ static bool IsLaunchQuantized(int numPeers)
     return numPeers > 0 && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0;
 }
 
-static double GetHostPosition()
+static double GetHostPosition(const TickInput& input)
 {
-    return IsHostPlaying() ? GetPlayPosition2() : GetCursorPosition();
+    return IsHostPlaying() ? input.playPosition : GetCursorPosition();
 }
 
 static Measure GetMeasureAt(double time)
@@ -399,17 +399,17 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
 
     if (!mPuppet)
     {
-        updateQuantum(GetActiveTempo(nullptr, GetHostPosition()));
+        updateQuantum(GetActiveTempo(nullptr, GetHostPosition(input)));
         return;
     }
 
     if (mFollowSessionTempo.exchange(false) || requestedTempo > 0.)
         mTempoPending = true;
     updateTransport(input, session);
-    if (!isPositionValid())
+    if (!isPositionValid(input))
         return;
     if (mLaunchStage == LAUNCH_NONE)
-        updateQuantum(GetActiveTempo(nullptr, GetHostPosition()));
+        updateQuantum(GetActiveTempo(nullptr, GetHostPosition(input)));
     syncTempo(input, session);
     if (mPlaying)
         syncPhase(input, session);
@@ -471,7 +471,7 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
     {
         if (hostPlaying) // both already run, for example when Puppet is enabled mid-song
         {
-            beginPlaying();
+            beginPlaying(input);
             mStartedLocally = takesOver;
         }
         else
@@ -482,7 +482,7 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
     else if (!mPlaying && hostPlaying && !mHostWasPlaying)
     {
         session->setIsPlaying(true, input.hostTime);
-        beginPlaying();
+        beginPlaying(input);
         mStartedLocally = true;
     }
     else if (mPlaying && !shouldHostPlay)
@@ -503,17 +503,17 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
     mHostWasPlaying = IsHostPlaying();
 }
 
-// After a start, GetPlayPosition2 returns the previous playback's position until audio has run.
-bool Engine::isPositionValid()
+// After a start, the tick's position is still the previous playback's until audio has run.
+bool Engine::isPositionValid(const TickInput& input)
 {
     if (mPlaying && !mPlayPositionValid)
-        mPlayPositionValid = GetPlayPosition2() != mStalePlayPosition;
+        mPlayPositionValid = input.playPosition != mStalePlayPosition;
     return !mPlaying || mPlayPositionValid;
 }
 
-void Engine::beginPlaying()
+void Engine::beginPlaying(const TickInput& input)
 {
-    mStalePlayPosition = GetPlayPosition2();
+    mStalePlayPosition = input.playPosition;
     mPlayPositionValid = false;
     mPlaying = true;
     mUserPlayRate = Master_GetPlayRate(nullptr);
@@ -537,21 +537,21 @@ void Engine::finishPlaying()
     mStartedLocally = false;
 }
 
-void Engine::startTransport()
+void Engine::startTransport(const TickInput& input)
 {
-    mStalePlayPosition = GetPlayPosition2();
+    mStalePlayPosition = input.playPosition;
     mPlayPositionValid = false;
     OnPlayButton();
 }
 
 void Engine::launch(const TickInput& input, ableton::Link::SessionState* session)
 {
-    beginPlaying();
+    beginPlaying(input);
     mTempoKnown = false; // the cursor may have moved to another tempo
     if (IsLaunchQuantized(input.numPeers))
         preparePreroll(input, session);
     else
-        startTransport();
+        startTransport(input);
 }
 
 // Quantized launch: play the rest of the session's current quantum in a temporary region after the
@@ -616,7 +616,7 @@ void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* s
     if (!mMaster && Master_GetPlayRate(nullptr) != 1.)
         setPlayRate(1.); // the count-in runs at the session's speed
     SetEditCurPos(mPrerollStart + (elapsedTime + mLaunchOffset) * masterRate(), false, false);
-    startTransport();
+    startTransport(input);
     mLaunchStage = LAUNCH_STARTED;
 }
 
@@ -631,10 +631,12 @@ void Engine::updateLaunch(const TickInput& input, ableton::Link::SessionState* s
         GoToRegion(nullptr, mTargetRegion, false);
         mLaunchStage = LAUNCH_QUEUED;
     }
-    else if (mLaunchStage == LAUNCH_QUEUED)
+    else if (mLaunchStage == LAUNCH_QUEUED && isPositionValid(input))
     {
+        // The position that syncTempo uses as well, so both see the landing in the same tick.
+        // GetPlayPosition, which is what is heard, gets there later.
         int index = -1;
-        GetLastMarkerAndCurRegion(nullptr, GetPlayPosition(), nullptr, &index);
+        GetLastMarkerAndCurRegion(nullptr, input.playPosition, nullptr, &index);
         if (index < 0)
             return;
         bool isRegion = false;
@@ -715,7 +717,7 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
 // this one's tempo is not heard and stays out of it.
 void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* session)
 {
-    double position = GetHostPosition();
+    double position = GetHostPosition(input);
     ActiveTempo host = GetActiveTempo(nullptr, position);
     bool isLaunching = mLaunchStage != LAUNCH_NONE;
     // When Master is turned off, its count-in goes on at the same speed until it lands.

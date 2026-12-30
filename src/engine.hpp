@@ -81,14 +81,14 @@ private:
     bool shouldPlay(const TickInput& input, const ableton::Link::SessionState* session);
     void updateTransport(const TickInput& input, ableton::Link::SessionState* session);
     void launch(const TickInput& input, ableton::Link::SessionState* session);
-    void startTransport();
+    void startTransport(const TickInput& input);
     void preparePreroll(const TickInput& input, ableton::Link::SessionState* session);
     void startPreroll(const TickInput& input, ableton::Link::SessionState* session);
     void updateLaunch(const TickInput& input, ableton::Link::SessionState* session);
     void abortLaunch();
     void removePreroll();
-    void beginPlaying();
-    bool isPositionValid();
+    void beginPlaying(const TickInput& input);
+    bool isPositionValid(const TickInput& input);
     void finishPlaying();
     void updateQuantum(const ActiveTempo& tempo);
     void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session);

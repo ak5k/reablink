@@ -1185,6 +1185,76 @@ TEST_F(EngineTest, TempoRequestDuringMastersCountInHolds)
     EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
 }
 
+TEST_F(EngineTest, TempoRequestDuringMastersCountInHoldsAtHighOutputLatency)
+{
+    fakeReaper.outputLatency = 0.04;
+    connect(1);
+    engine.setMaster(true);
+    followSession();
+    startCountIn();
+    engine.requestTempo(130.);
+    run(250);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(session->tempo(), 130., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
+}
+
+// The next buffer is already at the target, while the end of the count-in is still heard.
+TEST_F(EngineTest, TempoChangesWhileLandingAreHandledAsAfterIt)
+{
+    bool requests[] = {true, false};
+    for (bool isRequest : requests)
+    {
+        SCOPED_TRACE(isRequest);
+        fakeReaper.outputLatency = 0.04;
+        connect(1);
+        engine.setMaster(true);
+        followSession();
+        startCountIn();
+        while (GetPlayPosition2() > 2.)
+            run(1);
+        ASSERT_GT(GetPlayPosition(), 2.);
+        double expected = isRequest ? 130. : session->tempo();
+        if (isRequest)
+            engine.requestTempo(130.);
+        else
+            session->setTempo(90., now); // by a peer
+        run(50);
+        EXPECT_NEAR(session->tempo(), expected, 1e-3);
+        EXPECT_NEAR(fakeReaper.projectBpm, expected, 1e-3);
+        session->setIsPlaying(false, now);
+        run(1);
+        fakeReaper.cursor = 0.;
+    }
+}
+
+TEST_F(EngineTest, PuppetAdoptsAPeersTempoWhileLanding)
+{
+    fakeReaper.outputLatency = 0.04;
+    connect(1);
+    followSession();
+    startCountIn();
+    while (GetPlayPosition2() > 2.)
+        run(1);
+    session->setTempo(90., now);
+    run(50);
+    EXPECT_NEAR(session->tempo(), 90., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 90., 1e-3);
+}
+
+TEST_F(EngineTest, PreviousPlayPositionInTheTargetIsNoLanding)
+{
+    connect(1);
+    followSession();
+    fakeReaper.nextBlockPosition = 0.5; // where the previous playback stopped
+    session->setIsPlaying(true, now);
+    run(2);
+    ASSERT_EQ(fakeReaper.playState, 1);
+    fakeReaper.startDelay = 0.05; // audio takes a while to start
+    run(3);
+    EXPECT_EQ(fakeReaper.regions.size(), 2u);
+}
+
 TEST_F(EngineTest, TempoRequestTogetherWithMastersStartHolds)
 {
     connect(1);
