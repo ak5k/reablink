@@ -209,6 +209,26 @@ TEST_F(ApiTest, CommandsAreCapturedOnlyWhileEnabled)
     EXPECT_FALSE(onCommand(1013, 0)); // record
 }
 
+TEST_F(ApiTest, CapturedCommandsWorkWithoutAudio)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void(bool)>("SetEnabled")(true);
+    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
+    RunTimer();
+
+    EXPECT_TRUE(onCommand(1007, 0)); // play
+    RunTimer();
+    EXPECT_EQ(fakeReaper.playState, 1);
+    EXPECT_EQ(fakeReaper.playCount, 1); // opens the audio device
+    EXPECT_TRUE(onCommand(1016, 0));    // stop
+    RunTimer();
+    EXPECT_EQ(fakeReaper.playState, 0);
+    EXPECT_TRUE(onCommand(41135, 0)); // tempo up by 10
+    RunTimer();
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-9);
+}
+
 TEST_F(ApiTest, PlayWhilePlayingIsLeftToReaper)
 {
     get<void(bool)>("SetCaptureTransportCommands")(true);
