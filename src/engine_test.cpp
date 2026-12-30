@@ -395,6 +395,26 @@ TEST_F(EngineTest, ScriptedSessionTempoWinsOverTheProject)
     EXPECT_NEAR(session->tempo(), 140., 1e-3);
 }
 
+TEST_F(EngineTest, ScriptedTempoWithoutPuppetDoesNotAffectALaterMaster)
+{
+    connect(1);
+    engine.followSessionTempo();
+    run(5);
+    session->setTempo(90., now); // by a peer
+    engine.setMaster(true);
+    followSession();
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+}
+
+TEST_F(EngineTest, ScriptedTempoWithoutPuppetDoesNotAffectALaterPuppet)
+{
+    session->setTempo(90., now);
+    engine.followSessionTempo();
+    followSession();
+    EXPECT_EQ(fakeReaper.projectBpm, 120.); // nobody to follow
+}
+
 TEST_F(EngineTest, TempoRampSurvivesPlayback)
 {
     fakeReaper.markers = {

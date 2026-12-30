@@ -260,7 +260,8 @@ void Engine::requestTempo(double bpm)
 
 void Engine::followSessionTempo()
 {
-    mFollowSessionTempo = true;
+    if (mPuppet) // otherwise it would wait for a later Puppet or Master
+        mFollowSessionTempo = true;
 }
 
 void Engine::setPuppet(bool enabled)

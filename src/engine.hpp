@@ -57,7 +57,7 @@ public:
     void requestStart();
     void requestStop();
     void requestTempo(double bpm);
-    void followSessionTempo(); // the session tempo was set on purpose, so REAPER adopts it
+    void followSessionTempo(); // the session tempo was set on purpose, so a Puppet or Master adopts it
 
     // Main thread
     void setPuppet(bool enabled);
