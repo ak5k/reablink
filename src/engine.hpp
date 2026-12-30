@@ -77,6 +77,7 @@ private:
     void update(const TickInput& input, ableton::Link::SessionState* session);
     void updateProject();
     void leaveProject();
+    bool isSessionPlaying(const TickInput& input, const ableton::Link::SessionState* session);
     void updateTransport(const TickInput& input, ableton::Link::SessionState* session);
     void launch(const TickInput& input, ableton::Link::SessionState* session);
     void startTransport();
@@ -117,6 +118,7 @@ private:
     ReaProject* mBackgroundProject{nullptr}; // the previous tab, while it plays for the session
     bool mPlaying{false};
     bool mHostWasPlaying{false};
+    std::chrono::microseconds mAwaitedTime{0}; // of a start or stop in the future
     bool mPlayPositionValid{false};
     double mStalePlayPosition{0.};
     LaunchStage mLaunchStage{LAUNCH_NONE};

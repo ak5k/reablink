@@ -596,6 +596,103 @@ TEST_F(EngineTest, LaunchWaitsForTheNextQuantumWhenItsEndIsTooClose)
     EXPECT_NEAR(std::fmod(fakeReaper.playPosition * 2., 4.), session->phaseAtTime(now, 4.), 0.01);
 }
 
+TEST_F(EngineTest, FutureStartCountsInAndLandsOnItsTime)
+{
+    connect(1); // beat 0 is now, so a quantum begins every 2 s
+    std::chrono::microseconds startTime = now + std::chrono::seconds(10);
+    followSession();
+    session->setIsPlaying(true, startTime);
+    while (now < startTime - std::chrono::milliseconds(2015))
+    {
+        run(1);
+        ASSERT_EQ(fakeReaper.playState, 0);
+        ASSERT_TRUE(fakeReaper.regions.empty());
+    }
+    run(5);
+    EXPECT_EQ(fakeReaper.playState, 1);
+    EXPECT_EQ(fakeReaper.regions.size(), 2u);
+    while (now < startTime + std::chrono::milliseconds(100))
+        run(1);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(fakeReaper.playPosition, (now - startTime).count() / 1e6, 1e-3);
+}
+
+TEST_F(EngineTest, FutureStartInsideAQuantumLandsAtItsEnd)
+{
+    connect(1);
+    std::chrono::microseconds startTime = now + std::chrono::seconds(9);
+    followSession();
+    session->setIsPlaying(true, startTime);
+    while (now < startTime + std::chrono::milliseconds(1100))
+        run(1);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(fakeReaper.playPosition, (now - startTime).count() / 1e6 - 1., 1e-3);
+}
+
+TEST_F(EngineTest, FutureStartWithoutPeersIsOnTime)
+{
+    followSession();
+    session->setIsPlaying(true, now + std::chrono::milliseconds(240)); // 20 ticks
+    run(19);
+    EXPECT_EQ(fakeReaper.playState, 0);
+    run(1);
+    EXPECT_EQ(fakeReaper.playState, 1);
+}
+
+TEST_F(EngineTest, FutureStartCanBeCancelled)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now + std::chrono::seconds(1));
+    session->setIsPlaying(false, now);
+    run(200);
+    EXPECT_EQ(fakeReaper.playState, 0);
+    EXPECT_EQ(fakeReaper.stopCount, 0);
+}
+
+TEST_F(EngineTest, LocalStartDoesNotWaitForAFutureOne)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now + std::chrono::seconds(10));
+    run(5);
+    startLocally(1);
+    EXPECT_EQ(fakeReaper.playState, 1);
+    EXPECT_TRUE(session->isPlaying());
+    EXPECT_LE(session->timeForIsPlaying(), now);
+}
+
+TEST_F(EngineTest, FutureStopIsOnTime)
+{
+    followPlaying(0.);
+    run(50);
+    session->setIsPlaying(false, now + std::chrono::milliseconds(240));
+    run(19);
+    EXPECT_EQ(fakeReaper.playState, 1);
+    run(1);
+    EXPECT_EQ(fakeReaper.playState, 0);
+}
+
+// Peers announce a start or stop about one buffer ahead.
+TEST_F(EngineTest, StartAndStopInTheNextBufferActAtOnce)
+{
+    const int offsets[] = {-5000, 0, 20, 90}; // ms
+    for (int offset : offsets)
+    {
+        SCOPED_TRACE(offset);
+        connect(1);
+        followSession();
+        session->setIsPlaying(true, now + std::chrono::milliseconds(offset));
+        run(2);
+        EXPECT_EQ(fakeReaper.playState, 1);
+        EXPECT_EQ(fakeReaper.regions.size(), 2u);
+        session->setIsPlaying(false, now + std::chrono::milliseconds(offset));
+        run(1);
+        EXPECT_EQ(fakeReaper.playState, 0);
+        EXPECT_TRUE(fakeReaper.regions.empty());
+    }
+}
+
 TEST_F(EngineTest, LandingDoesNotSearchTheProject)
 {
     connect(1);

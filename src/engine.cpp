@@ -19,6 +19,8 @@
 #define BEAT_TOLERANCE        1e-6  // beats
 #define TRANSPORT_START_TIME  0.003 // seconds that OnPlayButton takes, as measured in REAPER 7.86
 #define MIN_COUNT_IN_TIME     0.1   // seconds, a few ticks
+#define MIN_AWAITED_TIME      0.1   // seconds, more than the buffer that peers start and stop ahead
+#define QUANTUM_TOLERANCE     1e-3  // beats
 
 // Phase correction
 #define PHASE_AVERAGE_COUNT 32 // ticks, half a second
@@ -60,6 +62,11 @@ static double ClampToLinkRange(double bpm)
 static bool IsHostPlaying()
 {
     return (GetPlayState() & 1) != 0;
+}
+
+static bool IsLaunchQuantized(int numPeers)
+{
+    return numPeers > 0 && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0;
 }
 
 static double GetHostPosition()
@@ -419,25 +426,51 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
     }
 }
 
+// Whether REAPER should play for the session by now. A start or stop well ahead waits for its time;
+// a quantized start counts in during the quantum before it.
+bool Engine::isSessionPlaying(const TickInput& input, const ableton::Link::SessionState* session)
+{
+    bool isPlaying = session->isPlaying();
+    if (isPlaying == (mPlaying || mBackgroundProject))
+        return isPlaying;
+    std::chrono::microseconds time = session->timeForIsPlaying();
+    if ((time - input.hostTime).count() / 1.0e6 > MIN_AWAITED_TIME)
+        mAwaitedTime = time;
+    if (time != mAwaitedTime)
+        return isPlaying;
+
+    if (isPlaying && IsLaunchQuantized(input.numPeers))
+    {
+        double quantum = mQuantum;
+        double countIn = session->phaseAtTime(time, quantum);
+        if (countIn < QUANTUM_TOLERANCE)
+            countIn = quantum;
+        time -= std::chrono::microseconds(llround(countIn * 60.0e6 / session->tempo()));
+    }
+    return input.hostTime >= time ? isPlaying : !isPlaying;
+}
+
 void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState* session)
 {
     bool hostPlaying = IsHostPlaying();
+    bool sessionPlaying = isSessionPlaying(input, session);
 
     if (hostPlaying) // this tab takes over
         mBackgroundProject = nullptr;
     if (mBackgroundProject)
     {
         bool isBackgroundPlaying = IsPlayingInTab(mBackgroundProject);
-        if (session->isPlaying() && isBackgroundPlaying)
+        if (sessionPlaying && isBackgroundPlaying)
             return;
-        if (session->isPlaying())
+        if (sessionPlaying)
             session->setIsPlaying(false, input.hostTime);
         else if (isBackgroundPlaying)
             OnStopButtonEx(mBackgroundProject);
         mBackgroundProject = nullptr;
+        sessionPlaying = false;
     }
 
-    if (!mPlaying && session->isPlaying())
+    if (!mPlaying && sessionPlaying)
     {
         if (hostPlaying) // both already run, for example when Puppet is enabled mid-song
             beginPlaying();
@@ -450,7 +483,7 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
         beginPlaying();
         mStartedLocally = true;
     }
-    else if (mPlaying && !session->isPlaying())
+    else if (mPlaying && !sessionPlaying)
     {
         OnStopButton();
         finishPlaying();
@@ -514,7 +547,7 @@ void Engine::launch(const TickInput& input, ableton::Link::SessionState* session
 {
     beginPlaying();
     mTempoKnown = false; // the cursor may have moved to another tempo
-    if (input.numPeers > 0 && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0)
+    if (IsLaunchQuantized(input.numPeers))
         preparePreroll(input, session);
     else
         startTransport();
