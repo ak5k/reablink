@@ -290,6 +290,7 @@ void Engine::forgetProject()
     mPlayRateChanged = false;
     mTempoKnown = false;
     mTempoPending = false;
+    mTempoPendingAtTarget = false;
     mPositionKnown = false;
 }
 
@@ -323,16 +324,14 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
         return;
     }
 
-    bool tempoRequested = mFollowSessionTempo.exchange(false) || requestedTempo > 0.;
+    if (mFollowSessionTempo.exchange(false) || requestedTempo > 0.)
+        mTempoPending = true;
     updateTransport(input, session);
     if (!isPositionValid())
-    {
-        mTempoPending = mTempoPending || tempoRequested;
         return;
-    }
     if (mLaunchStage == LAUNCH_NONE)
         updateQuantum(GetActiveTempo(GetHostPosition()));
-    syncTempo(input, tempoRequested, session);
+    syncTempo(input, session);
     if (mPlaying)
         syncPhase(input, session);
 
@@ -443,7 +442,8 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
     PreventUIRefresh(3);
     RemoveLaunchLeftovers();
 
-    if (mMaster)
+    bool isLeading = mMaster && !mTempoPending;
+    if (isLeading)
         pushTempo(GetActiveTempo(GetLaunchTarget()).bpm, input, session);
     double bpm = session->tempo();
     mPrerollQuantum = mQuantum;
@@ -451,7 +451,7 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
     double quantumTime = mPrerollBeatTime * mPrerollQuantum;
 
     // A tempo change moves the measures after it, so find the target again.
-    if (!mMaster)
+    if (!isLeading)
         SetActiveTempo(GetLaunchTarget(), bpm);
     double target = GetLaunchTarget();
     ActiveTempo targetTempo = GetActiveTempo(target);
@@ -536,6 +536,8 @@ void Engine::removePreroll()
 
     mLaunchStage = LAUNCH_NONE;
     mTempoKnown = false;
+    mTempoPending = mTempoPending || mTempoPendingAtTarget;
+    mTempoPendingAtTarget = false;
     mTempoMapChanged = true;
 }
 
@@ -564,7 +566,7 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
 // then starts in does: a local start brings it to the session, while a start from the session adopts
 // the session's. A Master overrides the peers' tempo with its own; only a request made through
 // ReaBlink changes it.
-void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session)
+void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* session)
 {
     double position = GetHostPosition();
     ActiveTempo host = GetActiveTempo(position);
@@ -578,8 +580,9 @@ void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Lin
     else if (!hostChanged && (host.index == mMarkerIndex || position == mTempoPosition))
         hostChanged = Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
 
-    if (tempoRequested || mTempoPending || (sessionChanged && !mMaster))
+    if (mTempoPending || (sessionChanged && !mMaster))
     {
+        mTempoPendingAtTarget = mTempoPendingAtTarget || (isLaunching && mTempoPending);
         mTempoPending = mPlaying && IsInLastLoopBeat(position);
         if (!mTempoPending)
             mTempoMapChanged = SetActiveTempo(position, session->tempo()) || mTempoMapChanged;

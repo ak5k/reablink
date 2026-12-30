@@ -87,7 +87,7 @@ private:
     void finishPlaying();
     void updateQuantum(const ActiveTempo& tempo);
     void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session);
-    void syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session);
+    void syncTempo(const TickInput& input, ableton::Link::SessionState* session);
     void syncPhase(const TickInput& input, ableton::Link::SessionState* session);
     void leadPhase(double quarterNotes, const TickInput& input, ableton::Link::SessionState* session);
     void followPhase(const TickInput& input);
@@ -124,9 +124,10 @@ private:
     // Tempo and time signature, as seen in the last tick
     ReaProject* mProject{nullptr};
     bool mTempoKnown{false};
-    bool mTempoPending{false};
-    bool mStartedLocally{false};  // so REAPER's tempo goes to the session
-    bool mTempoMapChanged{false}; // the timeline needs a redraw
+    bool mTempoPending{false};         // REAPER still has to adopt the session's tempo
+    bool mTempoPendingAtTarget{false}; // the same for the launch's target
+    bool mStartedLocally{false};       // so REAPER's tempo goes to the session
+    bool mTempoMapChanged{false};      // the timeline needs a redraw
     double mSessionTempo{0.};
     double mHostTempo{0.};
     double mMarkerTempo{0.};

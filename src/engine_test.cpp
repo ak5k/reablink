@@ -835,6 +835,51 @@ TEST_F(EngineTest, MasterLaunchesAtItsOwnTempo)
     EXPECT_NEAR(session->tempo(), 110., 1e-3);
 }
 
+TEST_F(EngineTest, TempoRequestDuringMastersCountInHolds)
+{
+    connect(1);
+    engine.setMaster(true);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    engine.requestTempo(130.);
+    run(20);
+    session->setTempo(90., now); // a peer's change is still overridden
+    run(250);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(session->tempo(), 130., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
+}
+
+TEST_F(EngineTest, TempoRequestTogetherWithMastersStartHolds)
+{
+    connect(1);
+    engine.setMaster(true);
+    followSession();
+    engine.requestTempo(130.);
+    engine.requestStart();
+    run(250);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(session->tempo(), 130., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
+}
+
+TEST_F(EngineTest, TempoRequestHoldsWhenMastersCountInIsStopped)
+{
+    connect(1);
+    engine.setMaster(true);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    engine.requestTempo(130.);
+    run(3);
+    session->setIsPlaying(false, now);
+    run(3);
+    EXPECT_NEAR(session->tempo(), 130., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
+}
+
 TEST_F(EngineTest, MasterWithoutTempoPushStillIgnoresPeers)
 {
     connect(1);
