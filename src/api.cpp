@@ -683,9 +683,10 @@ static bool OnCommand(int command, int flag)
     switch (command)
     {
     case COMMAND_PLAY:
-        if (GetPlaying()) // REAPER restarts from the edit cursor
+        if (GetPuppet() && (GetPlayState() & 1) != 0) // REAPER restarts from the edit cursor
             return false;
-        StartStop();
+        if (!GetPlaying())
+            GetLinkSession()->engine.requestStart();
         return true;
     case COMMAND_PLAY_STOP:
     case COMMAND_PLAY_PAUSE:

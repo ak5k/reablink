@@ -232,10 +232,37 @@ TEST_F(ApiTest, CapturedCommandsWorkWithoutAudio)
 TEST_F(ApiTest, PlayWhilePlayingIsLeftToReaper)
 {
     get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void(bool)>("SetEnabled")(true);
+    get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
+    fakeReaper.playState = 1;
+    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
+    EXPECT_FALSE(onCommand(1007, 0)); // REAPER restarts from the edit cursor
+}
+
+TEST_F(ApiTest, PlayWaitsForTheLaunchWhileTheSessionPlays)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
     get<void(bool, double)>("SetPlaying")(true, get<double()>("GetClockNow")());
     bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
-    EXPECT_FALSE(onCommand(1007, 0));
+    EXPECT_TRUE(onCommand(1007, 0));
+}
+
+TEST_F(ApiTest, PlayWithoutPuppetNeverReachesReaper)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetEnabled")(true);
+    double startTime = get<double()>("GetClockNow")();
+    get<void(bool, double)>("SetPlaying")(true, startTime);
+    bool (*onCommand)(int, int) = (bool (*)(int, int))fakeReaper.registered["hookcommand"];
+    EXPECT_TRUE(onCommand(1007, 0));
+    fakeReaper.playState = 1; // started by a script
+    EXPECT_TRUE(onCommand(1007, 0));
+    RunTimer();
+    EXPECT_TRUE(get<bool()>("GetPlaying")());
+    EXPECT_NEAR(get<double()>("GetTimeForPlaying")(), startTime, 1e-5); // the session doesn't restart
 }
 
 TEST_F(ApiTest, BufferTimingStaysReadableAfterDisabling)
