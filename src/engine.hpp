@@ -62,6 +62,7 @@ public:
 
     // Main thread
     void setPuppet(bool enabled);
+    bool isLaunching() const; // counting in or about to; false when REAPER did not start
     bool tick(const TickInput& input, ableton::Link::SessionState* session); // true to commit the session
     void release();       // stop controlling REAPER; its transport keeps running
     void forgetProject(); // another project is being loaded, perhaps into the current tab

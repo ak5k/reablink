@@ -791,6 +791,8 @@ static bool OnCommand(int command, int flag)
     switch (command)
     {
     case COMMAND_PLAY:
+        if (session->engine.isLaunching()) // REAPER would leave the count-in
+            return true;
         // With Puppet, a playing REAPER restarts from the edit cursor. One that is stopped although
         // the session plays failed to launch, and only its own command can still start it.
         if (GetPuppet() && (GetPlaying() || (GetPlayState() & 1) != 0))

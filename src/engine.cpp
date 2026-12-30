@@ -323,6 +323,11 @@ void Engine::setPuppet(bool enabled)
     mPuppet = enabled;
 }
 
+bool Engine::isLaunching() const
+{
+    return mLaunchStage == LAUNCH_PREPARED || (mLaunchStage != LAUNCH_NONE && IsHostPlaying());
+}
+
 void Engine::release()
 {
     updateProject();
@@ -729,9 +734,9 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
 {
     double position = GetHostPosition(input);
     ActiveTempo host = GetActiveTempo(nullptr, position);
-    bool isLaunching = mLaunchStage != LAUNCH_NONE;
+    bool isInLaunch = mLaunchStage != LAUNCH_NONE;
     // When Master is turned off, its count-in goes on at the same speed until it lands.
-    double rate = isLaunching && !mMaster ? mMasterRate : masterRate();
+    double rate = isInLaunch && !mMaster ? mMasterRate : masterRate();
     // A stopped Puppet that was Master keeps its tempo and play rate.
     if (Differs(rate, mMasterRate, PLAY_RATE_TOLERANCE) && (mMaster || mPlaying))
         mTempoKnown = false;
@@ -746,12 +751,12 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
 
     if (mTempoPending || (sessionChanged && !mMaster))
     {
-        mTempoPendingAtTarget = mTempoPendingAtTarget || (isLaunching && mTempoPending);
+        mTempoPendingAtTarget = mTempoPendingAtTarget || (isInLaunch && mTempoPending);
         mTempoPending = mPlaying && IsInLastLoopBeat(position);
         if (!mTempoPending)
             mTempoMapChanged = SetActiveTempo(nullptr, position, session->tempo() / rate) || mTempoMapChanged;
     }
-    else if (!mBackgroundProject && (mMaster ? sessionChanged || hostChanged : hostChanged && !isLaunching))
+    else if (!mBackgroundProject && (mMaster ? sessionChanged || hostChanged : hostChanged && !isInLaunch))
     {
         pushTempo(host.bpm * rate, input, session);
     }

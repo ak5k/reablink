@@ -549,6 +549,36 @@ TEST_F(EngineTest, QuantizedLaunchInSixEightCountsInQuarterNotes)
     EXPECT_NEAR(fakeReaper.playPosition - preroll, 85 * TICK + BUFFER, 1e-4);
 }
 
+TEST_F(EngineTest, IsLaunchingUntilTheLanding)
+{
+    connect(1);
+    followSession();
+    EXPECT_FALSE(engine.isLaunching());
+    session->setIsPlaying(true, now);
+    run(1); // prepared, but not started yet
+    EXPECT_EQ(fakeReaper.playState, 0);
+    EXPECT_TRUE(engine.isLaunching());
+    run(100);
+    EXPECT_TRUE(engine.isLaunching());
+    run(100);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_FALSE(engine.isLaunching());
+}
+
+static void IgnorePlay()
+{
+}
+
+TEST_F(EngineTest, IsNotLaunchingWhenReaperDidNotStart)
+{
+    connect(1);
+    followSession();
+    OnPlayButton = IgnorePlay; // for example, while another program uses the audio device
+    session->setIsPlaying(true, now);
+    run(3);
+    EXPECT_FALSE(engine.isLaunching());
+}
+
 TEST_F(EngineTest, SlowPreparationDoesNotDelayTheLaunch)
 {
     connect(1);
