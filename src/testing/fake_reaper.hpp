@@ -51,6 +51,7 @@ struct FakeReaper
     bool repeat = false;
     double loopStart = 0.;
     double loopEnd = 0.;
+    std::map<int, bool> toggleStates; // by action
     int queuedRegion = 0;
     int stopCount = 0;
     int playCount = 0;

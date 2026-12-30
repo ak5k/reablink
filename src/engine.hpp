@@ -125,11 +125,13 @@ private:
     ReaProject* mProject{nullptr};
     bool mTempoKnown{false};
     bool mTempoPending{false};
+    bool mStartedLocally{false};  // so REAPER's tempo goes to the session
     bool mTempoMapChanged{false}; // the timeline needs a redraw
     double mSessionTempo{0.};
     double mHostTempo{0.};
     double mMarkerTempo{0.};
     int mMarkerIndex{-1};
+    double mTempoPosition{0.}; // seconds
     int mNumerator{0};
     int mDenominator{0};
 

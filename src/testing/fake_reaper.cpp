@@ -432,9 +432,9 @@ static void FakeGetSet_LoopTimeRange(bool, bool, double* start, double* end, boo
     *end = fakeReaper.loopEnd;
 }
 
-static int FakeGetToggleCommandState(int)
+static int FakeGetToggleCommandState(int command)
 {
-    return 0;
+    return fakeReaper.toggleStates[command] ? 1 : 0;
 }
 
 static double FakeGetOutputLatency()

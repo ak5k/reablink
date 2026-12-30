@@ -359,6 +359,7 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
     {
         session->setIsPlaying(true, input.hostTime);
         beginPlaying();
+        mStartedLocally = true;
     }
     else if (mPlaying && !session->isPlaying())
     {
@@ -409,6 +410,7 @@ void Engine::finishPlaying()
         CSurf_OnPlayRateChange(mUserPlayRate);
     mPlayRateChanged = false;
     mPlaying = false;
+    mStartedLocally = false;
 }
 
 void Engine::startTransport()
@@ -421,6 +423,7 @@ void Engine::startTransport()
 void Engine::launch(const TickInput& input, ableton::Link::SessionState* session)
 {
     beginPlaying();
+    mTempoKnown = false; // the cursor may have moved to another tempo
     if (input.numPeers > 0 && GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0)
         preparePreroll(input, session);
     else
@@ -465,7 +468,6 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
 
     session->requestBeatAtStartPlayingTime(0., mPrerollQuantum);
     mLaunchStage = LAUNCH_PREPARED;
-    mTempoKnown = false;
     mTempoMapChanged = true;
 }
 
@@ -557,8 +559,11 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
         session->setTempo(bpm, input.hostTime);
 }
 
-// Whichever side changed since the last tick passes its tempo to the other. A Master overrides the
-// peers' tempo with its own; only a request made through ReaBlink changes it.
+// Whichever side changed since the last tick passes its tempo to the other. While REAPER is stopped,
+// only an edit counts as its change; moving the cursor into another tempo does not. The tempo that it
+// then starts in does: a local start brings it to the session, while a start from the session adopts
+// the session's. A Master overrides the peers' tempo with its own; only a request made through
+// ReaBlink changes it.
 void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Link::SessionState* session)
 {
     double position = GetHostPosition();
@@ -567,11 +572,11 @@ void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Lin
 
     // Without peers there is no session to join, so REAPER's tempo wins at first.
     bool sessionChanged = mTempoKnown ? !IsSameTempo(session->tempo(), mSessionTempo) : input.numPeers > 0;
-    bool hostChanged = !mTempoKnown;
-    if (mTempoKnown && mPlaying)
+    bool hostChanged = !mTempoKnown || mStartedLocally;
+    if (!hostChanged && mPlaying)
         hostChanged = Differs(host.bpm, mHostTempo, TEMPO_TOLERANCE);
-    else if (mTempoKnown) // moving the cursor to another marker is not a tempo change
-        hostChanged = host.index == mMarkerIndex && Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
+    else if (!hostChanged && (host.index == mMarkerIndex || position == mTempoPosition))
+        hostChanged = Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
 
     if (tempoRequested || mTempoPending || (sessionChanged && !mMaster))
     {
@@ -589,7 +594,9 @@ void Engine::syncTempo(const TickInput& input, bool tempoRequested, ableton::Lin
     mHostTempo = host.bpm;
     mMarkerTempo = host.markerBpm;
     mMarkerIndex = host.index;
+    mTempoPosition = position;
     mTempoKnown = true;
+    mStartedLocally = false;
 }
 
 void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* session)

@@ -81,6 +81,22 @@ protected:
         engine.setPuppet(true);
     }
 
+    void setTwoTempos()
+    {
+        fakeReaper.markers = {
+            {0., 120., 4, 4, false},
+            {8.,  90., 4, 4, false}
+        };
+    }
+
+    // The user presses play or record.
+    void startLocally(int playState)
+    {
+        fakeReaper.playState = playState;
+        fakeReaper.playPosition = fakeReaper.cursor;
+        run(5);
+    }
+
     Engine engine;
     std::unique_ptr<SessionState> session;
     std::chrono::microseconds now{0};
@@ -210,6 +226,105 @@ TEST_F(EngineTest, PlayingIntoAnotherTempoReachesTheSession)
     fakeReaper.playPosition = 1.95;
     run(8);
     EXPECT_NEAR(session->tempo(), 90., 1e-3);
+}
+
+TEST_F(EngineTest, StartingInAnotherTempoReachesTheSession)
+{
+    connect(1);
+    setTwoTempos();
+    followSession();
+    fakeReaper.cursor = 9.;
+    run(3);
+    startLocally(1);
+    EXPECT_NEAR(session->tempo(), 90., 1e-3);
+    EXPECT_EQ(fakeReaper.markers[1].bpm, 90.);
+}
+
+TEST_F(EngineTest, MasterRecordingInAnotherTempoReachesTheSession)
+{
+    connect(1);
+    setTwoTempos();
+    engine.setMaster(true);
+    followSession();
+    fakeReaper.cursor = 9.;
+    run(3);
+    startLocally(5);
+    EXPECT_NEAR(session->tempo(), 90., 1e-3);
+}
+
+TEST_F(EngineTest, StartingWithoutTempoPushKeepsTheSessionTempo)
+{
+    connect(1);
+    setTwoTempos();
+    engine.setLocalTempoPush(false);
+    followSession();
+    fakeReaper.cursor = 9.;
+    startLocally(1);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+}
+
+TEST_F(EngineTest, StartFromAPeerInAnotherTempoAdoptsTheSessionTempo)
+{
+    connect(1);
+    setTwoTempos();
+    followSession();
+    fakeReaper.cursor = 8.;
+    run(3);
+    session->setIsPlaying(true, now);
+    run(200);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+    EXPECT_NEAR(fakeReaper.markers[1].bpm, 120., 1e-3);
+}
+
+TEST_F(EngineTest, UnquantizedStartFromAPeerAdoptsTheSessionTempo)
+{
+    fakeReaper.toggleStates[40620] = true; // external timecode synchronization
+    connect(1);
+    setTwoTempos();
+    followSession();
+    fakeReaper.cursor = 9.;
+    run(3);
+    session->setIsPlaying(true, now);
+    run(5);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+    EXPECT_NEAR(fakeReaper.markers[1].bpm, 120., 1e-3);
+}
+
+TEST_F(EngineTest, StartingAloneInAnotherTempoReachesTheSession)
+{
+    setTwoTempos();
+    followSession();
+    fakeReaper.cursor = 9.;
+    run(3);
+    engine.requestStart();
+    run(5);
+    EXPECT_NEAR(session->tempo(), 90., 1e-3);
+}
+
+TEST_F(EngineTest, StartThatStopsAtOnceDoesNotChangeTheSessionTempo)
+{
+    connect(1);
+    setTwoTempos();
+    followSession();
+    fakeReaper.cursor = 9.;
+    run(3);
+    fakeReaper.playState = 1;
+    fakeReaper.startDelay = 1.;
+    run(1); // no audio has run yet
+    fakeReaper.playState = 0;
+    run(3);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+}
+
+TEST_F(EngineTest, InsertingAMarkerAtTheCursorWhileStoppedReachesTheSession)
+{
+    followSession();
+    run(3);
+    fakeReaper.markers = {
+        {0., 100., 4, 4, false}
+    };
+    run(1);
+    EXPECT_NEAR(session->tempo(), 100., 1e-3);
 }
 
 TEST_F(EngineTest, LocalTempoPushCanBeTurnedOff)
