@@ -88,13 +88,6 @@ add_library(${PROJECT_NAME}_lib STATIC)
 add_library(${PROJECT_NAME} SHARED)
 add_subdirectory(src)
 
-if(DEFINED ENV{GITHUB_ACTIONS})
-    set(CMAKE_PROJECT_VERSION_TWEAK $ENV{GITHUB_RUN_NUMBER})
-    set(CMAKE_PROJECT_VERSION_COMMIT $ENV{GITHUB_SHA})
-else()
-    set(CMAKE_PROJECT_VERSION_TWEAK -1)
-    set(CMAKE_PROJECT_VERSION_COMMIT a)
-endif()
 configure_file(
     "${PROJECT_SOURCE_DIR}/config.h.in"
     "${PROJECT_BINARY_DIR}/config.h"
