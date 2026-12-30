@@ -14,7 +14,9 @@
 #include <stdio.h>
 #include <string>
 
-#define TICK_INTERVAL 12 // ms
+#define TICK_INTERVAL       12   // ms
+#define MAX_LATE_BUFFERS    8    // buffer lengths, as some drivers ask for several buffers in a row
+#define DEFAULT_BUFFER_TIME 0.01 // seconds, while no audio runs
 
 namespace reablink
 {
@@ -59,7 +61,6 @@ static bool isCapturingCommands{false};
 static UINT_PTR timerId{0};
 
 static BufferTimingFeed bufferTimingFeed; // written by the audio thread
-static unsigned lastIgnoredBuffer{0};     // begun before Link was enabled
 
 static const ableton::Link::Clock audioClock;
 
@@ -74,6 +75,16 @@ static LinkSession* GetLinkSession()
     return linkSession;
 }
 
+static std::chrono::microseconds DoubleToMicros(double time)
+{
+    return std::chrono::microseconds(llround(time * 1.0e6));
+}
+
+static double MicrosToDouble(std::chrono::microseconds time)
+{
+    return std::chrono::duration<double>(time).count();
+}
+
 static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
 {
     (void)hwnd;
@@ -84,9 +95,6 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
 
     BufferTiming timing = {};
     unsigned buffer = bufferTimingFeed.read(&timing);
-    if (buffer == lastIgnoredBuffer || timing.length <= 0 || timing.sampleRate <= 0.)
-        return; // no audio, so nothing to schedule
-
     // REAPER moves the play position while it processes a buffer, so the position belongs to this
     // timing only when it was read after that and before the next buffer.
     bool wasFinished = bufferTimingFeed.isLatestFinished(buffer);
@@ -94,11 +102,22 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     bool isPlayPositionCurrent = wasFinished && bufferTimingFeed.isLatestFinished(buffer);
 
     LinkSession* session = GetLinkSession();
+    std::chrono::microseconds now = session->link.clock().micros();
+    double bufferTime = timing.sampleRate > 0. ? timing.length / timing.sampleRate : 0.;
+    double nextBufferTime = timing.startTime + bufferTime;
+    if (MicrosToDouble(now) - nextBufferTime >= MAX_LATE_BUFFERS * bufferTime)
+    {
+        // No audio runs, for example because REAPER closed the device in the background. The session
+        // can still change the tempo and start REAPER, which opens the device: schedule for now.
+        bufferTime = DEFAULT_BUFFER_TIME;
+        nextBufferTime = MicrosToDouble(now);
+        isPlayPositionCurrent = false;
+    }
+
     TickInput input = {};
-    input.now = session->link.clock().micros();
-    input.bufferTime = timing.length / timing.sampleRate;
-    input.hostTime =
-        std::chrono::microseconds(llround((timing.startTime + GetOutputLatency() + input.bufferTime) * 1.0e6));
+    input.now = now;
+    input.bufferTime = bufferTime;
+    input.hostTime = DoubleToMicros(nextBufferTime + GetOutputLatency());
     input.playPosition = playPosition;
     input.isPlayPositionCurrent = isPlayPositionCurrent;
     input.numPeers = (int)session->link.numPeers();
@@ -147,16 +166,6 @@ static void BeginLoadProjectState(bool isUndo, project_config_extension_t* exten
 
 static project_config_extension_t
     projectExtension{ProcessExtensionLine, SaveExtensionConfig, BeginLoadProjectState, nullptr};
-
-static std::chrono::microseconds DoubleToMicros(double time)
-{
-    return std::chrono::microseconds(llround(time * 1.0e6));
-}
-
-static double MicrosToDouble(std::chrono::microseconds time)
-{
-    return std::chrono::duration<double>(time).count();
-}
 
 /*! @brief Get timeline offset.
  *  Thread-safe: yes
@@ -218,8 +227,6 @@ void SetEnabled(bool enable)
     session->link.enable(enable);
     if (enable)
     {
-        BufferTiming timing = {};
-        lastIgnoredBuffer = bufferTimingFeed.read(&timing);
         Audio_RegHardwareHook(true, &audioHook);
         timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
     }

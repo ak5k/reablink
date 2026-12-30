@@ -78,6 +78,15 @@ protected:
         hook->OnAudioBuffer(false, length, 48000., hook);
         hook->OnAudioBuffer(true, length, 48000., hook);
     }
+
+    // Waits until the last buffer, one sample long, is old.
+    void stopAudio()
+    {
+        runBuffer(1);
+        double time = get<double()>("GetClockNow")();
+        while (get<double()>("GetClockNow")() < time + 0.002)
+            continue;
+    }
 };
 
 TEST_F(ApiTest, PublishedFunctionsAreUnchanged)
@@ -122,6 +131,49 @@ TEST_F(ApiTest, TimerRunsOnlyWhileEnabled)
 
     get<void(bool)>("SetEnabled")(false);
     EXPECT_EQ(fakeReaper.timerCount, 0);
+}
+
+TEST_F(ApiTest, TickSchedulesForTheNextBuffer)
+{
+    get<void(bool)>("SetEnabled")(true);
+    fakeReaper.outputLatency = 0.5;
+    runBuffer(48000); // long, but the latest one
+    int length = 0;
+    double sampleRate = 0.;
+    double startTime = 0.;
+    get<void(int*, double*, double*)>("GetAudioBufferTimingInfo")(&length, &sampleRate, &startTime);
+    get<void()>("StartStop")();
+    RunTimer();
+    EXPECT_NEAR(get<double()>("GetTimeForPlaying")(), startTime + 1. + 0.5, 1e-5);
+}
+
+TEST_F(ApiTest, TickUsesTheClockOnceAudioStops)
+{
+    get<void(bool)>("SetEnabled")(true);
+    stopAudio();
+    double time = get<double()>("GetClockNow")();
+    get<void()>("StartStop")();
+    RunTimer();
+    EXPECT_GE(get<double()>("GetTimeForPlaying")(), time);
+    EXPECT_LE(get<double()>("GetTimeForPlaying")(), get<double()>("GetClockNow")());
+}
+
+TEST_F(ApiTest, PhaseIsMeasuredOnlyWhileAudioRuns)
+{
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void(bool)>("SetEnabled")(true);
+    fakeReaper.playState = 1;
+    stopAudio();
+    for (int i = 0; i < 3; i++)
+    {
+        fakeReaper.nextBlockPosition += 0.1;
+        RunTimer();
+    }
+    EXPECT_EQ(get<double()>("GetTimelineOffset")(), 0.);
+    runBuffer(48000);
+    fakeReaper.nextBlockPosition += 0.1;
+    RunTimer();
+    EXPECT_NE(get<double()>("GetTimelineOffset")(), 0.);
 }
 
 TEST_F(ApiTest, EnablingTwiceIsTheSameAsOnce)
