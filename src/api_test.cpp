@@ -71,6 +71,13 @@ protected:
     {
         return (Function*)fakeReaper.registered[std::string("API_Blink_") + name];
     }
+
+    void runBuffer(int length)
+    {
+        audio_hook_register_t* hook = fakeReaper.audioHook;
+        hook->OnAudioBuffer(false, length, 48000., hook);
+        hook->OnAudioBuffer(true, length, 48000., hook);
+    }
 };
 
 TEST_F(ApiTest, PublishedFunctionsAreUnchanged)
@@ -103,12 +110,27 @@ TEST_F(ApiTest, ShutdownUnregistersEverything)
     EXPECT_EQ(fakeReaper.timerCount, 0);
 }
 
+TEST_F(ApiTest, TimerRunsOnlyWhileEnabled)
+{
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_EQ(fakeReaper.timerCount, 1);
+    runBuffer(48000);
+    get<void()>("StartStop")();
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+    RunTimer();
+    EXPECT_TRUE(get<bool()>("GetPlaying")());
+
+    get<void(bool)>("SetEnabled")(false);
+    EXPECT_EQ(fakeReaper.timerCount, 0);
+}
+
 TEST_F(ApiTest, EnablingTwiceIsTheSameAsOnce)
 {
     get<void(bool)>("SetEnabled")(true);
     get<void(bool)>("SetEnabled")(true);
     EXPECT_TRUE(get<bool()>("GetEnabled")());
     EXPECT_EQ(fakeReaper.audioHookCount, 1);
+    EXPECT_EQ(fakeReaper.timerCount, 1);
     get<void(bool)>("SetEnabled")(false);
     EXPECT_FALSE(get<bool()>("GetEnabled")());
     EXPECT_EQ(fakeReaper.audioHookCount, 0);

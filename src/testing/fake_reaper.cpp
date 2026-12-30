@@ -487,19 +487,36 @@ static int FakeAddRemoveReaScript(bool, int, const char*, bool)
     return 0;
 }
 
-#ifndef _WIN32
-static UINT_PTR FakeSetTimer(HWND, UINT_PTR, UINT, TIMERPROC)
+static UINT_PTR WINAPI FakeSetTimer(HWND, UINT_PTR, UINT, TIMERPROC callback)
 {
+    fakeReaper.timerCallback = (void*)callback;
     fakeReaper.timerCount++;
-    return 1;
+    return ++fakeReaper.timerId;
 }
 
-static BOOL FakeKillTimer(HWND, UINT_PTR)
+static BOOL WINAPI FakeKillTimer(HWND, UINT_PTR id)
 {
+    if (id != fakeReaper.timerId || !fakeReaper.timerCallback)
+        return FALSE;
+    fakeReaper.timerCallback = nullptr;
     fakeReaper.timerCount--;
     return TRUE;
 }
+
+#ifdef _WIN32
+// Calls to a DLL go through these pointers. The linker takes them from here instead of from user32.lib.
+extern "C"
+{
+    void* __imp_SetTimer = (void*)FakeSetTimer;
+    void* __imp_KillTimer = (void*)FakeKillTimer;
+}
 #endif
+
+void RunTimer()
+{
+    if (fakeReaper.timerCallback)
+        ((TIMERPROC)fakeReaper.timerCallback)(nullptr, WM_TIMER, fakeReaper.timerId, 0);
+}
 
 void ResetFakeReaper()
 {

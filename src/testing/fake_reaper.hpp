@@ -62,9 +62,12 @@ struct FakeReaper
     int audioHookCount = 0;
     struct audio_hook_register_t* audioHook = nullptr;
     int timerCount = 0;
+    void* timerCallback = nullptr;
+    unsigned timerId = 0; // of the latest timer
 };
 
 extern FakeReaper fakeReaper;
 
 void ResetFakeReaper();
 void AdvancePlayback(double seconds);
+void RunTimer(); // one tick, when a timer is set
