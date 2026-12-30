@@ -11,7 +11,6 @@ reaper.Blink_SetCaptureTransportCommands(true)
 playrate_state = reaper.GetToggleCommandState(40671)
 if playrate_state ~= 1 then reaper.Main_OnCommand(40671, 0) end
 reaper.Blink_SetPuppet(true)
--- reaper.Blink_SetMaster(true)
 
 local function main()
  
@@ -25,9 +24,7 @@ local function main()
     bpmRate = bpmDiv / bpm
     str = ""
     phaseStr = ""
-    time = time2 or 0
-    time2 = reaper.Blink_GetClockNow()
-    time_diff = math.abs(time2 - time)
+    time = reaper.Blink_GetClockNow()
     linkEnabled = reaper.Blink_GetEnabled()
     numPeers = reaper.Blink_GetNumPeers()
     quantum = reaper.Blink_GetQuantum()
