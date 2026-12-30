@@ -46,9 +46,11 @@ struct FakeProject
     double playPosition = 0.;
     double nextBlockPosition = 0.; // stays at the previous playback's value until audio runs
     double cursor = 0.;
-    double jumpEnd = 0.;    // of the region that playback left last
-    double sinceJump = 1.;  // in project time
-    double startDelay = 0.; // until the first buffer that begins after OnPlayButton
+    double jumpEnd = 0.;     // of the region that playback left last
+    double sinceJump = 1.;   // in project time
+    double startDelay = 0.;  // until the first buffer that begins after OnPlayButton
+    double reportDelay = 0.; // until GetPlayPosition2 shows the start
+    double stalePosition = 0.;
     double playRate = 1.;
     double length = 0.;
     bool repeat = false;
@@ -58,7 +60,9 @@ struct FakeProject
 };
 
 // Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
-// playback starts in the next audio buffer, GetPlayPosition2 lags behind a start,
+// playback starts in the next audio buffer, GetPlayPosition2 shows the previous playback for about
+// 20 ms after a start and moves one more buffer there, GoToRegion waits for the end of the region at that position and
+// jumps at once when there is none,
 // GetPlayPosition follows it by the output latency, also across a jump between regions, a 0/0 time signature removes
 // the marker's own one, the first marker of a project brings one with the project's tempo at 0 s, a tempo change keeps
 // the cursor and later markers and regions at their musical position, and a project keeps playing when another tab is
@@ -92,6 +96,6 @@ extern FakeReaper fakeReaper;
 
 void ResetFakeReaper();
 void AdvancePlayback(double seconds);
-void RunTimer(); // one tick, when a timer is set
+void RunTimer();          // one tick, when a timer is set
 void ShowProject(int id); // switches tabs, and opens a new project for a new id
 void CloseProject(int id);

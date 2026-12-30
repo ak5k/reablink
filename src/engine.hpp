@@ -71,7 +71,7 @@ private:
     {
         LAUNCH_NONE,
         LAUNCH_PREPARED, // the pre-roll region exists
-        LAUNCH_STARTED,  // playing the pre-roll region
+        LAUNCH_STARTED,  // playing the pre-roll region, or about to
         LAUNCH_QUEUED,   // the jump to the target region is queued
     };
 
@@ -122,7 +122,8 @@ private:
     bool mHostWasPlaying{false};
     std::chrono::microseconds mAwaitedTime{0}; // of a start or stop in the future
     bool mPlayPositionValid{false};
-    double mStalePlayPosition{0.};
+    double mStalePlayPosition{0.}; // of the previous playback
+    double mStartPosition{0.};     // or 0 when REAPER was started by the user
     LaunchStage mLaunchStage{LAUNCH_NONE};
     int mTargetRegion{0};
     double mTargetStart{0.};

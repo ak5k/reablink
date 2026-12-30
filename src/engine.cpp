@@ -15,7 +15,7 @@
 #define PLAY_RATE_TOLERANCE   1e-6
 #define LINK_MIN_TEMPO        20.
 #define LINK_MAX_TEMPO        999.
-#define MARKER_TIME_TOLERANCE 1e-3  // seconds, also for regions and items
+#define MARKER_TIME_TOLERANCE 1e-3  // seconds, also for regions, items and play positions
 #define BEAT_TOLERANCE        1e-6  // beats
 #define TRANSPORT_START_TIME  0.003 // seconds that OnPlayButton takes, as measured in REAPER 7.86
 #define MIN_COUNT_IN_TIME     0.1   // seconds, a few ticks
@@ -503,17 +503,23 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
     mHostWasPlaying = IsHostPlaying();
 }
 
-// After a start, the tick's position is still the previous playback's until audio has run.
+// For up to about 20 ms after a start, the tick's position is still the previous playback's, which even
+// moves on by a buffer (measured in REAPER 7.86).
 bool Engine::isPositionValid(const TickInput& input)
 {
     if (mPlaying && !mPlayPositionValid)
-        mPlayPositionValid = input.playPosition != mStalePlayPosition;
+    {
+        double staleEnd = mStalePlayPosition + input.bufferTime * std::max(1., mUserPlayRate) + MARKER_TIME_TOLERANCE;
+        bool isStale = input.playPosition >= mStalePlayPosition && input.playPosition <= staleEnd;
+        mPlayPositionValid = !isStale && input.playPosition >= mStartPosition - MARKER_TIME_TOLERANCE;
+    }
     return !mPlaying || mPlayPositionValid;
 }
 
 void Engine::beginPlaying(const TickInput& input)
 {
     mStalePlayPosition = input.playPosition;
+    mStartPosition = 0.;
     mPlayPositionValid = false;
     mPlaying = true;
     mUserPlayRate = Master_GetPlayRate(nullptr);
@@ -540,6 +546,7 @@ void Engine::finishPlaying()
 void Engine::startTransport(const TickInput& input)
 {
     mStalePlayPosition = input.playPosition;
+    mStartPosition = GetCursorPosition();
     mPlayPositionValid = false;
     OnPlayButton();
 }
@@ -628,21 +635,24 @@ void Engine::updateLaunch(const TickInput& input, ableton::Link::SessionState* s
     }
     else if (mLaunchStage == LAUNCH_STARTED)
     {
+        // REAPER jumps at once when the play position is not in a region yet, or not any more.
+        if (!isPositionValid(input) || input.playPosition < mPrerollStart)
+            return;
         GoToRegion(nullptr, mTargetRegion, false);
         mLaunchStage = LAUNCH_QUEUED;
     }
-    else if (mLaunchStage == LAUNCH_QUEUED && isPositionValid(input))
+    else if (mLaunchStage == LAUNCH_QUEUED)
     {
         // The position that syncTempo uses as well, so both see the landing in the same tick.
         // GetPlayPosition, which is what is heard, gets there later.
         int index = -1;
         GetLastMarkerAndCurRegion(nullptr, input.playPosition, nullptr, &index);
-        if (index < 0)
-            return;
-        bool isRegion = false;
         int id = 0;
-        EnumProjectMarkers2(nullptr, index, &isRegion, nullptr, nullptr, nullptr, &id);
-        if (isRegion && id == mTargetRegion)
+        if (index >= 0)
+            EnumProjectMarkers2(nullptr, index, nullptr, nullptr, nullptr, nullptr, &id);
+        // A tick can come after the target region, and a tempo edit can move the pre-roll region.
+        bool isPastTarget = input.playPosition < mPrerollStart && (index < 0 || id != mPrerollRegion);
+        if (isPastTarget || (index >= 0 && id == mTargetRegion))
             removePreroll();
     }
 }
@@ -759,8 +769,7 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
 
 void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* session)
 {
-    // Right after a start, the tick's position can still be the previous playback's.
-    if (!input.isPlayPositionCurrent || input.playPosition == mStalePlayPosition)
+    if (!input.isPlayPositionCurrent)
         return;
 
     double position = input.playPosition;

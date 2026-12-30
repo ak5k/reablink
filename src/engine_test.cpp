@@ -58,13 +58,16 @@ protected:
     void run(int ticks)
     {
         for (int i = 0; i < ticks; i++)
-        {
-            now += std::chrono::microseconds(12000);
-            AdvancePlayback(TICK);
-            double position = fakeReaper.nextBlockPosition + positionError + positionNoise;
-            TickInput input = {now, now, BUFFER, position, positionError == 0., numPeers};
-            sessionChanged = Tick(&engine, input, session.get());
-        }
+            runAfter(12);
+    }
+
+    void runAfter(int milliseconds)
+    {
+        now += std::chrono::milliseconds(milliseconds);
+        AdvancePlayback(milliseconds / 1000.);
+        double position = fakeReaper.nextBlockPosition + positionError + positionNoise;
+        TickInput input = {now, now, BUFFER, position, positionError == 0., numPeers};
+        sessionChanged = Tick(&engine, input, session.get());
     }
 
     void followSession()
@@ -1253,6 +1256,164 @@ TEST_F(EngineTest, PreviousPlayPositionInTheTargetIsNoLanding)
     fakeReaper.startDelay = 0.05; // audio takes a while to start
     run(3);
     EXPECT_EQ(fakeReaper.regions.size(), 2u);
+}
+
+TEST_F(EngineTest, LocalStartIsNotJudgedByThePreviousPosition)
+{
+    connect(1);
+    setTwoTempos();
+    followSession();
+    fakeReaper.nextBlockPosition = 9.; // where the previous playback stopped, at 90 BPM
+    fakeReaper.cursor = 1.;
+    run(3);
+    OnPlayButton(); // by the user
+    runAfter(1);    // a tick at each position that REAPER shows
+    for (int i = 0; i < 10; i++)
+    {
+        run(1);
+        EXPECT_NEAR(session->tempo(), 120., 1e-3);
+    }
+}
+
+TEST_F(EngineTest, JumpWaitsUntilTheCountInHasStarted)
+{
+    connect(1);
+    followSession();
+    fakeReaper.nextBlockPosition = 100.; // where the previous playback stopped, outside any region
+    startCountIn();
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_GT(GetPlayPosition2(), fakeReaper.regions[1].start);
+    run(250);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_EQ(fakeReaper.playRateChangeCount, 0); // nothing to correct
+    EXPECT_NEAR(std::fmod(fakeReaper.playPosition * 2., 4.), session->phaseAtTime(now, 4.), 0.01);
+}
+
+TEST_F(EngineTest, RelaunchFromTheSameCountInLandsInPhase)
+{
+    double stops[] = {0.05, 0.5, 1., 1.9}; // seconds into the first count-in
+    for (double stop : stops)
+    {
+        SCOPED_TRACE(stop);
+        connect(1);
+        followSession();
+        startCountIn();
+        ASSERT_FALSE(HasFatalFailure());
+        double start = fakeReaper.regions[1].start;
+        while (GetPlayPosition2() < start + stop)
+            run(1);
+        session->setIsPlaying(false, now);
+        run(1);
+        EXPECT_TRUE(fakeReaper.regions.empty());
+
+        session->setIsPlaying(true, now);
+        run(400);
+        EXPECT_TRUE(fakeReaper.regions.empty());
+        EXPECT_EQ(fakeReaper.playRateChangeCount, 0);
+        EXPECT_NEAR(std::fmod(fakeReaper.playPosition * 2., 4.), session->phaseAtTime(now, 4.), 0.01);
+        session->setIsPlaying(false, now);
+        run(1);
+        fakeReaper.cursor = 0.;
+    }
+}
+
+TEST_F(EngineTest, MasterRelaunchesInPhaseAtItsPlayRate)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    followSession();
+    startCountIn();
+    session->setIsPlaying(false, now);
+    run(1);
+    session->setIsPlaying(true, now);
+    run(2);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    for (int i = 0; i < 300; i++)
+    {
+        run(1);
+        ASSERT_FALSE(sessionChanged); // the beat need not be forced
+    }
+    EXPECT_TRUE(fakeReaper.regions.empty());
+}
+
+TEST_F(EngineTest, NegativeLaunchOffsetStillCountsIn)
+{
+    connect(1);
+    engine.setLaunchOffset(-0.1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(2);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    EXPECT_LT(fakeReaper.playPosition, fakeReaper.regions[1].start);
+    run(100);
+    EXPECT_EQ(fakeReaper.regions.size(), 2u);
+    run(100);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_LT(fakeReaper.playPosition, 1.);
+}
+
+TEST_F(EngineTest, StallPastTheCountInStillLands)
+{
+    int ticks[] = {2, 4}; // before and after the jump is queued
+    for (int tick : ticks)
+    {
+        SCOPED_TRACE(tick);
+        connect(1);
+        followSession();
+        session->setIsPlaying(true, now);
+        run(tick);
+        ASSERT_EQ(fakeReaper.regions.size(), 2u);
+        now += std::chrono::milliseconds(2100);
+        AdvancePlayback(2.1);
+        run(5);
+        EXPECT_TRUE(fakeReaper.regions.empty());
+        EXPECT_TRUE(fakeReaper.markers.empty());
+        EXPECT_LT(fakeReaper.playPosition, 1.);
+        session->setIsPlaying(false, now);
+        run(1);
+        fakeReaper.cursor = 0.;
+    }
+}
+
+TEST_F(EngineTest, StallPastTheTargetRegionStillCleansUp)
+{
+    connect(1);
+    followSession();
+    startCountIn();
+    now += std::chrono::milliseconds(2000);
+    AdvancePlayback(2.);
+    now += std::chrono::milliseconds(2100);
+    AdvancePlayback(2.1);
+    run(1);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_TRUE(fakeReaper.markers.empty());
+}
+
+TEST_F(EngineTest, LeavingBeforeTheJumpIsQueuedCleansUp)
+{
+    bool switches[] = {false, true};
+    for (bool isSwitch : switches)
+    {
+        SCOPED_TRACE(isSwitch);
+        connect(1);
+        followSession();
+        session->setIsPlaying(true, now);
+        run(2); // REAPER has just started
+        ASSERT_EQ(fakeReaper.playState, 1);
+        if (isSwitch)
+            ShowProject(2);
+        else
+            session->setIsPlaying(false, now);
+        run(3);
+        const FakeProject& left = isSwitch ? fakeReaper.otherProjects[1] : fakeReaper;
+        EXPECT_TRUE(left.regions.empty());
+        EXPECT_TRUE(left.markers.empty());
+        EXPECT_TRUE(left.items.empty());
+        EXPECT_EQ(left.cursor, 0.);
+        EXPECT_EQ(left.playState, isSwitch ? 1 : 0);
+        EXPECT_LT(left.playPosition, isSwitch ? 0.1 : 5.);
+    }
 }
 
 TEST_F(EngineTest, TempoRequestTogetherWithMastersStartHolds)

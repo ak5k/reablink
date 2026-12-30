@@ -175,6 +175,8 @@ static void FakeOnPlayButton()
     fakeReaper.playState = 1;
     fakeReaper.playPosition = fakeReaper.cursor;
     fakeReaper.startDelay = 0.01; // one buffer in the engine tests
+    fakeReaper.reportDelay = 0.02;
+    fakeReaper.stalePosition = fakeReaper.nextBlockPosition;
     fakeReaper.playCount++;
 }
 
@@ -199,7 +201,7 @@ static void FakeSetEditCurPos2(ReaProject* handle, double time, bool, bool seekP
 {
     FakeProject* project = GetProject(handle);
     project->cursor = time;
-    if (!seekPlay)
+    if (!seekPlay || (project->playState & 1) == 0)
         return;
     project->playPosition = time;
     project->nextBlockPosition = time;
@@ -477,6 +479,15 @@ static void FakeGoToRegion(ReaProject* handle, int id, bool)
 {
     FakeProject* project = GetProject(handle);
     project->queuedRegion = id;
+    if ((project->playState & 1) == 0)
+        return;
+    for (const FakeRegion& region : project->regions)
+        if (project->nextBlockPosition >= region.start && project->nextBlockPosition < region.end)
+            return;
+    for (const FakeRegion& region : project->regions)
+        if (region.id == id)
+            project->playPosition = region.start;
+    project->queuedRegion = 0;
 }
 
 // A track is a handle made of its project and index.
@@ -767,12 +778,14 @@ static void Advance(FakeProject* project, double seconds)
     double previous = project->playPosition;
     double wait = std::min(seconds, project->startDelay);
     project->startDelay -= wait;
+    project->reportDelay = std::max(0., project->reportDelay - seconds);
     seconds -= wait;
     if (seconds <= 0.) // no audio yet
         return;
     project->playPosition += seconds * project->playRate;
     project->sinceJump += seconds * project->playRate;
-    project->nextBlockPosition = project->playPosition;
+    bool isReported = project->reportDelay == 0.;
+    project->nextBlockPosition = isReported ? project->playPosition : project->stalePosition + 0.01 * project->playRate;
     if (project->queuedRegion == 0)
         return;
     for (const FakeRegion& current : project->regions)
