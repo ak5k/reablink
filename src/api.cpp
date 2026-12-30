@@ -155,6 +155,23 @@ static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook
 
 static audio_hook_register_t audioHook{OnAudioBuffer, nullptr, nullptr, 0, 0, nullptr};
 
+static bool StartTicking()
+{
+    if (Audio_RegHardwareHook(true, &audioHook) <= 0)
+        return false;
+    timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
+    if (timerId == 0)
+        Audio_RegHardwareHook(false, &audioHook);
+    return timerId != 0;
+}
+
+static void StopTicking()
+{
+    KillTimer(nullptr, timerId);
+    timerId = 0;
+    Audio_RegHardwareHook(false, &audioHook);
+}
+
 static bool
 ProcessExtensionLine(const char* line, ProjectStateContext* context, bool isUndo, project_config_extension_t* extension)
 {
@@ -244,12 +261,12 @@ static void StopLocalSession(LinkSession* session)
 /*! @brief Enable/disable Link.
  *  Thread-safe: no, main thread only: the timer belongs to the calling thread
  *  Realtime-safe: no
+ *  Link stays disabled when REAPER refuses the timer or the audio hook.
  */
 void SetEnabled(bool enable)
 {
     if (enable == isRunning)
         return;
-    isRunning = enable;
 
     LinkSession* session = RequireLinkSession();
     if (enable)
@@ -257,16 +274,16 @@ void SetEnabled(bool enable)
         // Nothing from before may start REAPER.
         StopLocalSession(session);
         session->engine.release();
-        Audio_RegHardwareHook(true, &audioHook);
-        timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
+        isRunning = StartTicking();
+        if (!isRunning)
+            return;
         session->link.enableStartStopSync(isStartStopSyncEnabled);
         session->link.enable(true);
     }
     else
     {
-        KillTimer(nullptr, timerId);
-        timerId = 0;
-        Audio_RegHardwareHook(false, &audioHook);
+        isRunning = false;
+        StopTicking();
         session->engine.release();
         // Link leaves the session on another thread, possibly after it has handled this stop, so
         // the peers keep playing only because start/stop sync is off by then.
@@ -943,12 +960,8 @@ void Shutdown()
 {
     SetCaptureTransportCommands(false);
     if (isRunning)
-    {
-        KillTimer(nullptr, timerId);
-        timerId = 0;
-        Audio_RegHardwareHook(false, &audioHook);
-        isRunning = false;
-    }
+        StopTicking();
+    isRunning = false;
     isStartStopSyncEnabled = false;
     plugin_register("-projectconfig", &projectExtension);
     RegisterApi(false);

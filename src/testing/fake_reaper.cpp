@@ -463,7 +463,9 @@ static int Fakeplugin_register(const char* name, void* pointer)
 
 static int FakeAudio_RegHardwareHook(bool isAdd, audio_hook_register_t* hook)
 {
-    fakeReaper.audioHook = hook;
+    if (isAdd && fakeReaper.audioHookFails)
+        return 0;
+    fakeReaper.audioHook = isAdd ? hook : nullptr;
     fakeReaper.audioHookCount += isAdd ? 1 : -1;
     return 1;
 }
@@ -489,6 +491,8 @@ static int FakeAddRemoveReaScript(bool, int, const char*, bool)
 
 static UINT_PTR WINAPI FakeSetTimer(HWND, UINT_PTR, UINT, TIMERPROC callback)
 {
+    if (fakeReaper.timerFails)
+        return 0;
     fakeReaper.timerCallback = (void*)callback;
     fakeReaper.timerCount++;
     return ++fakeReaper.timerId;

@@ -60,8 +60,10 @@ struct FakeReaper
     std::map<std::string, void*> registered;
     int registerCount = 0;
     int audioHookCount = 0;
+    bool audioHookFails = false;
     struct audio_hook_register_t* audioHook = nullptr;
     int timerCount = 0;
+    bool timerFails = false;
     void* timerCallback = nullptr;
     unsigned timerId = 0; // of the latest timer
 };

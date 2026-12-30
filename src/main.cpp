@@ -76,7 +76,17 @@ static bool LoadApi(void* (*getFunction)(const char*))
         *import.pointer = getFunction(import.name);
         if (!*import.pointer)
         {
-            fprintf(stderr, "[ReaBlink] Unable to import the following API function: %s\n", import.name);
+            char message[256] = {};
+            snprintf(
+                message,
+                sizeof message,
+                "ReaBlink needs a newer REAPER: this one has no function %s\n",
+                import.name
+            );
+            fputs(message, stderr);
+            *(void**)&ShowConsoleMsg = getFunction("ShowConsoleMsg");
+            if (ShowConsoleMsg)
+                ShowConsoleMsg(message);
             return false;
         }
     }

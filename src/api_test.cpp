@@ -190,6 +190,31 @@ TEST_F(ApiTest, EnablingTwiceIsTheSameAsOnce)
     EXPECT_EQ(fakeReaper.timerCount, 0);
 }
 
+TEST_F(ApiTest, LinkStaysOffWithoutTheAudioHook)
+{
+    fakeReaper.audioHookFails = true;
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_FALSE(get<bool()>("GetEnabled")());
+    EXPECT_EQ(fakeReaper.audioHookCount, 0);
+    EXPECT_EQ(fakeReaper.timerCount, 0);
+
+    fakeReaper.audioHookFails = false;
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_TRUE(get<bool()>("GetEnabled")());
+}
+
+TEST_F(ApiTest, LinkStaysOffWithoutTheTimer)
+{
+    fakeReaper.timerFails = true;
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_FALSE(get<bool()>("GetEnabled")());
+    EXPECT_EQ(fakeReaper.audioHookCount, 0);
+
+    fakeReaper.timerFails = false;
+    get<void(bool)>("SetEnabled")(true);
+    EXPECT_TRUE(get<bool()>("GetEnabled")());
+}
+
 TEST_F(ApiTest, DisablingStopsTheLocalSession)
 {
     get<void(bool)>("SetEnabled")(true);
