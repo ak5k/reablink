@@ -63,6 +63,7 @@ static std::unique_ptr<LinkSession> ownedLinkSession;
 static std::atomic<LinkSession*> linkSession{nullptr}; // the owned one, or null
 
 static bool isRunning{false};
+static bool isTicking{false};
 static bool isCapturingCommands{false};
 static std::atomic<bool> isStartStopSyncEnabled{false}; // applies to Link only while it is enabled
 static UINT_PTR timerId{0};
@@ -107,8 +108,9 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     (void)hwnd;
     (void)message;
     (void)time;
-    if (id != timerId)
+    if (id != timerId || isTicking) // a REAPER call in a tick can run the next timer message
         return;
+    isTicking = true;
 
     BufferTiming timing = {};
     unsigned buffer = bufferTimingFeed.read(&timing);
@@ -142,6 +144,7 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     if (session->engine.tick(input, &state)) // committing allocates and wakes Link's thread
         session->link.commitAppSessionState(state);
+    isTicking = false;
 }
 
 static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook_register_t* hook)

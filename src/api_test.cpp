@@ -4,6 +4,7 @@
 
 #include <WDL/wdltypes.h>
 #include <reaper_plugin.h>
+#include <reaper_plugin_functions.h>
 #include <gtest/gtest.h>
 #include <limits>
 #include <string.h>
@@ -132,6 +133,27 @@ TEST_F(ApiTest, TimerRunsOnlyWhileEnabled)
 
     get<void(bool)>("SetEnabled")(false);
     EXPECT_EQ(fakeReaper.timerCount, 0);
+}
+
+static int tickCount = 0;
+
+static double RunMessagesInTick()
+{
+    tickCount++;
+    if (tickCount == 1)
+        RunTimer();
+    return 0.;
+}
+
+TEST_F(ApiTest, TickInsideATickIsSkipped)
+{
+    get<void(bool)>("SetEnabled")(true);
+    GetOutputLatency = RunMessagesInTick;
+    tickCount = 0;
+    RunTimer();
+    EXPECT_EQ(tickCount, 1);
+    RunTimer();
+    EXPECT_EQ(tickCount, 2);
 }
 
 TEST_F(ApiTest, TickSchedulesForTheNextBuffer)
