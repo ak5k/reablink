@@ -97,6 +97,7 @@ private:
     bool isJump(double sample, std::chrono::microseconds now);
     void restartMeasurement();
     void setPlayRate(double rate);
+    double masterRate() const;
 
     std::atomic<bool> mMaster{false};
     std::atomic<bool> mPuppet{false};
@@ -136,6 +137,7 @@ private:
     bool mTempoMapChanged{false};      // the timeline needs a redraw
     double mSessionTempo{0.};
     double mHostTempo{0.};
+    double mMasterRate{1.};
     double mMarkerTempo{0.};
     int mMarkerIndex{-1};
     double mTempoPosition{0.}; // seconds

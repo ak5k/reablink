@@ -12,6 +12,7 @@
 #define TARGET_NAME  "reablink target"
 
 #define TEMPO_TOLERANCE       1e-6 // BPM
+#define PLAY_RATE_TOLERANCE   1e-6
 #define LINK_MIN_TEMPO        20.
 #define LINK_MAX_TEMPO        999.
 #define MARKER_TIME_TOLERANCE 1e-3  // seconds, also for regions and items
@@ -369,6 +370,7 @@ void Engine::leaveProject()
     if (mHostWasPlaying)
         mBackgroundProject = mProject;
     mHostWasPlaying = false;
+    mCorrecting = false;
     mPlaying = false;
     mStartedLocally = false;
 }
@@ -496,6 +498,7 @@ void Engine::finishPlaying()
     if (mPlayRateChanged)
         CSurf_OnPlayRateChange(mUserPlayRate);
     mPlayRateChanged = false;
+    mCorrecting = false;
     mPlaying = false;
     mStartedLocally = false;
 }
@@ -531,12 +534,13 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
     RemoveLaunchLeftovers(nullptr);
 
     bool isLeading = mMaster && !mTempoPending;
+    double rate = masterRate();
     if (isLeading)
-        pushTempo(GetActiveTempo(nullptr, GetLaunchTarget()).bpm, input, session);
-    double bpm = session->tempo();
+        pushTempo(GetActiveTempo(nullptr, GetLaunchTarget()).bpm * rate, input, session);
+    double bpm = session->tempo() / rate;
     mPrerollQuantum = mQuantum;
-    mPrerollBeatTime = 60. / bpm;
-    double quantumTime = mPrerollBeatTime * mPrerollQuantum;
+    mPrerollBeatTime = 60. / session->tempo();
+    double regionLength = 60. / bpm * mPrerollQuantum;
 
     // A tempo change moves the measures after it, so find the target again.
     if (!isLeading)
@@ -544,16 +548,16 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
     double target = GetLaunchTarget();
     ActiveTempo targetTempo = GetActiveTempo(nullptr, target);
     mTargetStart = target;
-    mTargetRegion = AddProjectMarker2(nullptr, true, target, target + quantumTime, TARGET_NAME, -1, 0);
+    mTargetRegion = AddProjectMarker2(nullptr, true, target, target + regionLength, TARGET_NAME, -1, 0);
 
     // The first marker of a project makes REAPER add another one at 0 s.
     mFirstMarkerAdded = CountTempoTimeSigMarkers(nullptr) == 0;
     double start = GetMeasureAt(GetProjectLength(nullptr)).end;
     SetTempoTimeSigMarker(nullptr, -1, start, -1, -1., bpm, targetTempo.numerator, targetTempo.denominator, false);
-    mPrerollRegion = AddProjectMarker2(nullptr, true, start, start + quantumTime, PREROLL_NAME, -1, 0);
+    mPrerollRegion = AddProjectMarker2(nullptr, true, start, start + regionLength, PREROLL_NAME, -1, 0);
     MediaTrack* track = GetTrack(nullptr, 0);
     if (track) // the item keeps REAPER from stopping at the end of the project
-        mPrerollItem = CreateNewMIDIItemInProj(track, start, start + quantumTime, nullptr);
+        mPrerollItem = CreateNewMIDIItemInProj(track, start, start + regionLength, nullptr);
     mPrerollStart = start;
     PreventUIRefresh(-3);
 
@@ -577,7 +581,7 @@ void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* s
 
     if (!mMaster && Master_GetPlayRate(nullptr) != 1.)
         setPlayRate(1.); // the count-in runs at the session's speed
-    SetEditCurPos(mPrerollStart + elapsedTime + mLaunchOffset, false, false);
+    SetEditCurPos(mPrerollStart + (elapsedTime + mLaunchOffset) * masterRate(), false, false);
     startTransport();
     mLaunchStage = LAUNCH_STARTED;
 }
@@ -661,13 +665,16 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
 // Whichever side changed since the last tick passes its tempo to the other. While REAPER is stopped,
 // only an edit counts as its change; moving the cursor into another tempo does not. The tempo that it
 // then starts in does: a local start brings it to the session, while a start from the session adopts
-// the session's. A Master overrides the peers' tempo with its own; only a request made through
-// ReaBlink changes it.
+// the session's. A Master overrides the peers' tempo with the tempo that it is heard at, its play rate
+// included; only a request made through ReaBlink changes it.
 void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* session)
 {
     double position = GetHostPosition();
     ActiveTempo host = GetActiveTempo(nullptr, position);
     bool isLaunching = mLaunchStage != LAUNCH_NONE;
+    double rate = masterRate();
+    if (Differs(rate, mMasterRate, PLAY_RATE_TOLERANCE)) // also when Master was turned on or off
+        mTempoKnown = false;
 
     // Without peers there is no session to join, so REAPER's tempo wins at first.
     bool sessionChanged = mTempoKnown ? !IsSameTempo(session->tempo(), mSessionTempo) : input.numPeers > 0;
@@ -682,16 +689,17 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
         mTempoPendingAtTarget = mTempoPendingAtTarget || (isLaunching && mTempoPending);
         mTempoPending = mPlaying && IsInLastLoopBeat(position);
         if (!mTempoPending)
-            mTempoMapChanged = SetActiveTempo(nullptr, position, session->tempo()) || mTempoMapChanged;
+            mTempoMapChanged = SetActiveTempo(nullptr, position, session->tempo() / rate) || mTempoMapChanged;
     }
     else if (mMaster ? sessionChanged || hostChanged : hostChanged && !isLaunching)
     {
-        pushTempo(host.bpm, input, session);
+        pushTempo(host.bpm * rate, input, session);
     }
 
     host = GetActiveTempo(nullptr, position);
     mSessionTempo = session->tempo();
     mHostTempo = host.bpm;
+    mMasterRate = rate;
     mMarkerTempo = host.markerBpm;
     mMarkerIndex = host.index;
     mTempoPosition = position;
@@ -817,6 +825,13 @@ void Engine::followPhase(const TickInput& input)
     mCorrectionEnd = input.now + std::chrono::microseconds(llround(std::fabs(offset) / correction * 1.0e6));
     mCorrecting = true;
     setPlayRate(1. + mRateCorrection);
+}
+
+// Project time runs this much faster than the session's. A Puppet follows at rate 1, and the few cents
+// of its corrections are no change of tempo.
+double Engine::masterRate() const
+{
+    return mMaster && !mCorrecting ? Master_GetPlayRate(nullptr) : 1.;
 }
 
 void Engine::setPlayRate(double rate)

@@ -1093,6 +1093,118 @@ TEST_F(EngineTest, TempoRequestHoldsWhenMastersCountInIsStopped)
     EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
 }
 
+TEST_F(EngineTest, MasterAnnouncesTheTempoThatIsHeard)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    session->setIsPlaying(true, now);
+    fakeReaper.playState = 1;
+    engine.setPuppet(true);
+    run(20);
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+    for (int i = 0; i < 200; i++)
+    {
+        run(1);
+        ASSERT_FALSE(sessionChanged); // the beat is not forced again and again
+    }
+    EXPECT_NEAR(session->phaseAtTime(now, 4.), std::fmod(fakeReaper.playPosition * 2., 4.), 0.01);
+
+    fakeReaper.playRate = 0.5;
+    run(1);
+    EXPECT_NEAR(session->tempo(), 60., 1e-3);
+}
+
+TEST_F(EngineTest, MastersHeardTempoStaysInLinksRange)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.projectBpm = 300.;
+    fakeReaper.playRate = 4.;
+    followSession();
+    EXPECT_NEAR(session->tempo(), 999., 0.02);
+}
+
+TEST_F(EngineTest, TempoRequestSetsMastersHeardTempo)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    followSession();
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    engine.requestTempo(100.);
+    run(5);
+    EXPECT_NEAR(session->tempo(), 100., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 80., 1e-3);
+    EXPECT_EQ(fakeReaper.playRate, 1.25);
+}
+
+TEST_F(EngineTest, MasterLaunchesAtTheHeardTempo)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    followSession();
+    run(40);
+    session->setIsPlaying(true, now);
+    run(2);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    bool wasForced = false;
+    for (int i = 0; i < 300; i++)
+    {
+        run(1);
+        wasForced = wasForced || sessionChanged;
+    }
+    EXPECT_FALSE(wasForced); // it landed on the session's beat
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+    EXPECT_NEAR(session->phaseAtTime(now, 4.), std::fmod(fakeReaper.playPosition * 2., 4.), 0.01);
+}
+
+TEST_F(EngineTest, TurningMasterOnDuringACorrectionKeepsTheSessionTempo)
+{
+    followPlaying(0.1);
+    run(100);
+    ASSERT_LT(fakeReaper.playRate, 1.);
+    engine.setMaster(true);
+    run(1);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+    run(100);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
+}
+
+TEST_F(EngineTest, MasterAnnouncesTheUsersPlayRateAfterACorrection)
+{
+    fakeReaper.playRate = 1.25;
+    followPlaying(0.1);
+    run(100);
+    ASSERT_LT(fakeReaper.playRate, 1.);
+    session->setIsPlaying(false, now); // which brings back the user's play rate
+    run(1);
+    engine.setMaster(true);
+    run(1);
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+}
+
+TEST_F(EngineTest, TurningMasterOffKeepsTheHeardTempo)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    session->setIsPlaying(true, now);
+    fakeReaper.playState = 1;
+    engine.setPuppet(true);
+    run(20);
+    engine.setMaster(false);
+    run(3);
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    EXPECT_NEAR(fakeReaper.projectBpm, 150., 1e-3);
+    EXPECT_EQ(fakeReaper.playRate, 1.);
+}
+
 TEST_F(EngineTest, MasterWithoutTempoPushStillIgnoresPeers)
 {
     connect(1);
