@@ -34,6 +34,19 @@ struct Unchecked<function>
     }
 };
 
+static ReaProject* ToHandle(int projectId)
+{
+    return (ReaProject*)(INT_PTR)projectId;
+}
+
+static FakeProject* GetProject(ReaProject* handle)
+{
+    int id = (int)(INT_PTR)handle;
+    if (id == 0 || id == fakeReaper.projectId)
+        return &fakeReaper;
+    return &fakeReaper.otherProjects.at(id);
+}
+
 struct Signature
 {
     int numerator;
@@ -41,13 +54,13 @@ struct Signature
 };
 
 // The tempo map as segments that start at 0 and at each marker
-static std::vector<FakeMarker> GetSegments()
+static std::vector<FakeMarker> GetSegments(const FakeProject* project)
 {
     std::vector<FakeMarker> segments;
     Signature signature = {4, 4};
-    if (fakeReaper.markers.empty() || fakeReaper.markers[0].time > 0.)
-        segments.push_back({0., fakeReaper.projectBpm, 4, 4, false});
-    for (const FakeMarker& marker : fakeReaper.markers)
+    if (project->markers.empty() || project->markers[0].time > 0.)
+        segments.push_back({0., project->projectBpm, 4, 4, false});
+    for (const FakeMarker& marker : project->markers)
     {
         if (marker.numerator > 0)
             signature = {marker.numerator, marker.denominator};
@@ -65,9 +78,9 @@ static int FindSegment(const std::vector<FakeMarker>& segments, double time)
     return found;
 }
 
-static double ToQuarterNotes(double time)
+static double ToQuarterNotes(const FakeProject* project, double time)
 {
-    std::vector<FakeMarker> segments = GetSegments();
+    std::vector<FakeMarker> segments = GetSegments(project);
     int last = FindSegment(segments, time);
     double quarterNotes = 0.;
     for (int i = 0; i < last; i++)
@@ -75,9 +88,9 @@ static double ToQuarterNotes(double time)
     return quarterNotes + (time - segments[last].time) * segments[last].bpm / 60.;
 }
 
-static double ToTime(double quarterNotes)
+static double ToTime(const FakeProject* project, double quarterNotes)
 {
-    std::vector<FakeMarker> segments = GetSegments();
+    std::vector<FakeMarker> segments = GetSegments(project);
     double start = 0.;
     for (int i = 0; i < (int)segments.size(); i++)
     {
@@ -91,19 +104,19 @@ static double ToTime(double quarterNotes)
 }
 
 // Changes one tempo and keeps everything else at its musical position.
-static void ChangeTempo(double* bpm, double value)
+static void ChangeTempo(FakeProject* project, double* bpm, double value)
 {
-    std::vector<double*> times = {&fakeReaper.cursor, &fakeReaper.length, &fakeReaper.loopStart, &fakeReaper.loopEnd};
-    for (FakeMarker& marker : fakeReaper.markers)
+    std::vector<double*> times = {&project->cursor, &project->length, &project->loopStart, &project->loopEnd};
+    for (FakeMarker& marker : project->markers)
         times.push_back(&marker.time);
-    for (FakeRegion& region : fakeReaper.regions)
+    for (FakeRegion& region : project->regions)
     {
         times.push_back(&region.start);
         times.push_back(&region.end);
     }
     std::vector<double> positions;
     for (double* time : times)
-        positions.push_back(ToQuarterNotes(*time));
+        positions.push_back(ToQuarterNotes(project, *time));
     *bpm = value;
     // Ascending, so each marker is placed after the ones before it.
     std::vector<int> order;
@@ -112,15 +125,15 @@ static void ChangeTempo(double* bpm, double value)
     std::sort(order.begin(), order.end(), [&](int a, int b) { return positions[a] < positions[b]; });
     std::vector<double> results(times.size());
     for (int i : order)
-        if (i >= 4 && i < 4 + (int)fakeReaper.markers.size())
-            *times[i] = ToTime(positions[i]);
+        if (i >= 4 && i < 4 + (int)project->markers.size())
+            *times[i] = ToTime(project, positions[i]);
     for (int i : order)
-        *times[i] = ToTime(positions[i]);
+        *times[i] = ToTime(project, positions[i]);
 }
 
 static ReaProject* FakeEnumProjects(int, char*, int)
 {
-    return (ReaProject*)&fakeReaper;
+    return ToHandle(fakeReaper.projectId);
 }
 
 static int FakeGetPlayState()
@@ -162,9 +175,37 @@ static void FakeOnStopButton()
     fakeReaper.stopCount++;
 }
 
-static double FakeMaster_GetPlayRate(ReaProject*)
+static int FakeGetPlayStateEx(ReaProject* handle)
 {
-    return fakeReaper.playRate;
+    return GetProject(handle)->playState;
+}
+
+static void FakeOnStopButtonEx(ReaProject* handle)
+{
+    GetProject(handle)->playState = 0;
+    fakeReaper.stopCount++;
+}
+
+static void FakeSetEditCurPos2(ReaProject* handle, double time, bool, bool seekPlay)
+{
+    FakeProject* project = GetProject(handle);
+    project->cursor = time;
+    if (!seekPlay)
+        return;
+    project->playPosition = time;
+    project->nextBlockPosition = time;
+    project->queuedRegion = 0;
+}
+
+static void FakeSelectProjectInstance(ReaProject* handle)
+{
+    ShowProject((int)(INT_PTR)handle);
+}
+
+static double FakeMaster_GetPlayRate(ReaProject* handle)
+{
+    FakeProject* project = GetProject(handle);
+    return project->playRate;
 }
 
 static void FakeCSurf_OnPlayRateChange(double rate)
@@ -178,22 +219,24 @@ static double FakeMaster_GetTempo()
     return fakeReaper.projectBpm;
 }
 
-static void FakeSetCurrentBPM(ReaProject*, double bpm, bool)
+static void FakeSetCurrentBPM(ReaProject* handle, double bpm, bool)
 {
-    ChangeTempo(&fakeReaper.projectBpm, bpm);
+    FakeProject* project = GetProject(handle);
+    ChangeTempo(project, &project->projectBpm, bpm);
 }
 
-static int FakeFindTempoTimeSigMarker(ReaProject*, double time)
+static int FakeFindTempoTimeSigMarker(ReaProject* handle, double time)
 {
+    FakeProject* project = GetProject(handle);
     int found = -1;
-    for (int i = 0; i < (int)fakeReaper.markers.size(); i++)
-        if (fakeReaper.markers[i].time <= time + 1e-9)
+    for (int i = 0; i < (int)project->markers.size(); i++)
+        if (project->markers[i].time <= time + 1e-9)
             found = i;
     return found;
 }
 
 static bool FakeGetTempoTimeSigMarker(
-    ReaProject*,
+    ReaProject* handle,
     int index,
     double* time,
     int*,
@@ -204,9 +247,10 @@ static bool FakeGetTempoTimeSigMarker(
     bool* linear
 )
 {
-    if (index < 0 || index >= (int)fakeReaper.markers.size())
+    FakeProject* project = GetProject(handle);
+    if (index < 0 || index >= (int)project->markers.size())
         return false;
-    const FakeMarker& marker = fakeReaper.markers[index];
+    const FakeMarker& marker = project->markers[index];
     if (time)
         *time = marker.time;
     if (bpm)
@@ -221,7 +265,7 @@ static bool FakeGetTempoTimeSigMarker(
 }
 
 static bool FakeSetTempoTimeSigMarker(
-    ReaProject*,
+    ReaProject* handle,
     int index,
     double time,
     int measure,
@@ -232,33 +276,36 @@ static bool FakeSetTempoTimeSigMarker(
     bool linear
 )
 {
+    FakeProject* project = GetProject(handle);
     if (measure != -1 || beat != -1.) // the SDK requires both when a time is given
         return false;
     if (index >= 0)
     {
-        FakeMarker& marker = fakeReaper.markers[index];
+        FakeMarker& marker = project->markers[index];
         marker.time = time;
         marker.linear = linear;
         marker.numerator = numerator;
         marker.denominator = denominator;
-        ChangeTempo(&marker.bpm, bpm);
+        ChangeTempo(project, &marker.bpm, bpm);
         return true;
     }
     FakeMarker marker = {time, bpm, numerator, denominator, linear};
-    int position = FakeFindTempoTimeSigMarker(nullptr, time) + 1;
-    fakeReaper.markers.insert(fakeReaper.markers.begin() + position, marker);
+    int position = FakeFindTempoTimeSigMarker(handle, time) + 1;
+    project->markers.insert(project->markers.begin() + position, marker);
     return true;
 }
 
-static bool FakeDeleteTempoTimeSigMarker(ReaProject*, int index)
+static bool FakeDeleteTempoTimeSigMarker(ReaProject* handle, int index)
 {
-    fakeReaper.markers.erase(fakeReaper.markers.begin() + index);
+    FakeProject* project = GetProject(handle);
+    project->markers.erase(project->markers.begin() + index);
     return true;
 }
 
-static void FakeTimeMap_GetTimeSigAtTime(ReaProject*, double time, int* numerator, int* denominator, double* bpm)
+static void FakeTimeMap_GetTimeSigAtTime(ReaProject* handle, double time, int* numerator, int* denominator, double* bpm)
 {
-    std::vector<FakeMarker> segments = GetSegments();
+    FakeProject* project = GetProject(handle);
+    std::vector<FakeMarker> segments = GetSegments(project);
     int index = FindSegment(segments, time);
     *numerator = segments[index].numerator;
     *denominator = segments[index].denominator;
@@ -270,15 +317,23 @@ static void FakeTimeMap_GetTimeSigAtTime(ReaProject*, double time, int* numerato
     }
 }
 
-static double FakeTimeMap2_timeToQN(ReaProject*, double time)
+static double FakeTimeMap2_timeToQN(ReaProject* handle, double time)
 {
-    return ToQuarterNotes(time);
+    FakeProject* project = GetProject(handle);
+    return ToQuarterNotes(project, time);
 }
 
-static double
-FakeTimeMap2_timeToBeats(ReaProject*, double time, int* measure, int* length, double* fullBeats, int* denominator)
+static double FakeTimeMap2_timeToBeats(
+    ReaProject* handle,
+    double time,
+    int* measure,
+    int* length,
+    double* fullBeats,
+    int* denominator
+)
 {
-    std::vector<FakeMarker> segments = GetSegments();
+    FakeProject* project = GetProject(handle);
+    std::vector<FakeMarker> segments = GetSegments(project);
     int index = FindSegment(segments, time);
     double beats = 0.;
     int measures = 0;
@@ -303,9 +358,10 @@ FakeTimeMap2_timeToBeats(ReaProject*, double time, int* measure, int* length, do
     return inSegment - inSegmentMeasures * segment.numerator;
 }
 
-static double FakeTimeMap2_beatsToTime(ReaProject*, double beats, const int* measure)
+static double FakeTimeMap2_beatsToTime(ReaProject* handle, double beats, const int* measure)
 {
-    std::vector<FakeMarker> segments = GetSegments();
+    FakeProject* project = GetProject(handle);
+    std::vector<FakeMarker> segments = GetSegments(project);
     int measures = 0;
     for (int i = 0;; i++)
     {
@@ -324,34 +380,45 @@ static double FakeTimeMap2_beatsToTime(ReaProject*, double beats, const int* mea
     }
 }
 
-static double FakeGetProjectLength(ReaProject*)
+static double FakeGetProjectLength(ReaProject* handle)
 {
-    double length = fakeReaper.length;
-    for (const FakeRegion& region : fakeReaper.regions)
+    FakeProject* project = GetProject(handle);
+    double length = project->length;
+    for (const FakeRegion& region : project->regions)
         length = std::max(length, region.end);
-    for (const FakeMarker& marker : fakeReaper.markers)
+    for (const FakeMarker& marker : project->markers)
         length = std::max(length, marker.time);
     return length;
 }
 
-static int FakeAddProjectMarker2(ReaProject*, bool, double start, double end, const char* name, int, int)
+static int FakeAddProjectMarker2(ReaProject* handle, bool, double start, double end, const char* name, int, int)
 {
-    fakeReaper.regions.push_back({fakeReaper.nextRegionId, start, end, name});
-    return fakeReaper.nextRegionId++;
+    FakeProject* project = GetProject(handle);
+    project->regions.push_back({project->nextRegionId, start, end, name});
+    return project->nextRegionId++;
 }
 
-static int FakeCountProjectMarkers(ReaProject*, int*, int*)
+static int FakeCountProjectMarkers(ReaProject* handle, int*, int*)
 {
-    return (int)fakeReaper.regions.size();
+    FakeProject* project = GetProject(handle);
+    return (int)project->regions.size();
 }
 
-static int
-FakeEnumProjectMarkers2(ReaProject*, int index, bool* isRegion, double* start, double* end, const char** name, int* id)
+static int FakeEnumProjectMarkers2(
+    ReaProject* handle,
+    int index,
+    bool* isRegion,
+    double* start,
+    double* end,
+    const char** name,
+    int* id
+)
 {
+    FakeProject* project = GetProject(handle);
     fakeReaper.enumeratedCount++;
-    if (index < 0 || index >= (int)fakeReaper.regions.size())
+    if (index < 0 || index >= (int)project->regions.size())
         return 0;
-    const FakeRegion& region = fakeReaper.regions[index];
+    const FakeRegion& region = project->regions[index];
     if (isRegion)
         *isRegion = true;
     if (start)
@@ -365,57 +432,80 @@ FakeEnumProjectMarkers2(ReaProject*, int index, bool* isRegion, double* start, d
     return index + 1;
 }
 
-static bool FakeDeleteProjectMarkerByIndex(ReaProject*, int index)
+static bool FakeDeleteProjectMarkerByIndex(ReaProject* handle, int index)
 {
-    fakeReaper.regions.erase(fakeReaper.regions.begin() + index);
+    FakeProject* project = GetProject(handle);
+    project->regions.erase(project->regions.begin() + index);
     return true;
 }
 
-static bool FakeDeleteProjectMarker(ReaProject*, int id, bool)
+static bool FakeDeleteProjectMarker(ReaProject* handle, int id, bool)
 {
-    for (int i = 0; i < (int)fakeReaper.regions.size(); i++)
-        if (fakeReaper.regions[i].id == id)
-            return FakeDeleteProjectMarkerByIndex(nullptr, i);
+    FakeProject* project = GetProject(handle);
+    for (int i = 0; i < (int)project->regions.size(); i++)
+        if (project->regions[i].id == id)
+            return FakeDeleteProjectMarkerByIndex(handle, i);
     return false;
 }
 
-static void FakeGetLastMarkerAndCurRegion(ReaProject*, double time, int*, int* region)
+static void FakeGetLastMarkerAndCurRegion(ReaProject* handle, double time, int*, int* region)
 {
+    FakeProject* project = GetProject(handle);
     *region = -1;
-    for (int i = 0; i < (int)fakeReaper.regions.size(); i++)
-        if (time >= fakeReaper.regions[i].start && time < fakeReaper.regions[i].end)
+    for (int i = 0; i < (int)project->regions.size(); i++)
+        if (time >= project->regions[i].start && time < project->regions[i].end)
             *region = i;
 }
 
-static void FakeGoToRegion(ReaProject*, int id, bool)
+static void FakeGoToRegion(ReaProject* handle, int id, bool)
 {
-    fakeReaper.queuedRegion = id;
+    FakeProject* project = GetProject(handle);
+    project->queuedRegion = id;
 }
 
-static MediaTrack* FakeGetTrack(ReaProject*, int index)
+// A track is a handle made of its project and index.
+static MediaTrack* ToTrack(int projectId, int index)
 {
-    return index < fakeReaper.trackCount ? (MediaTrack*)&fakeReaper.trackCount : nullptr;
+    return (MediaTrack*)(INT_PTR)(projectId * 1000 + index);
 }
 
-static MediaTrack* FakeGetMediaItem_Track(MediaItem*)
+static MediaTrack* FakeGetTrack(ReaProject* handle, int index)
 {
-    return (MediaTrack*)&fakeReaper.trackCount;
+    int projectId = handle ? (int)(INT_PTR)handle : fakeReaper.projectId;
+    return index < GetProject(handle)->trackCount ? ToTrack(projectId, index) : nullptr;
 }
 
-static MediaItem* FakeCreateNewMIDIItemInProj(MediaTrack*, double start, double end, const bool*)
+static FakeProject* GetTrackProject(MediaTrack* track)
 {
-    fakeReaper.items.push_back(new FakeItem{start, end});
-    return (MediaItem*)fakeReaper.items.back();
+    return GetProject(ToHandle((int)(INT_PTR)track / 1000));
 }
 
-static bool FakeValidatePtr2(ReaProject*, void* pointer, const char*)
+static MediaTrack* FakeGetMediaItem_Track(MediaItem* item)
 {
-    return std::find(fakeReaper.items.begin(), fakeReaper.items.end(), (FakeItem*)pointer) != fakeReaper.items.end();
+    return ((FakeItem*)item)->track;
 }
 
-static bool FakeDeleteTrackMediaItem(MediaTrack*, MediaItem* item)
+static MediaItem* FakeCreateNewMIDIItemInProj(MediaTrack* track, double start, double end, const bool*)
 {
-    std::vector<FakeItem*>& items = fakeReaper.items;
+    std::vector<FakeItem*>& items = GetTrackProject(track)->items;
+    items.push_back(new FakeItem{start, end, track});
+    return (MediaItem*)items.back();
+}
+
+static bool FakeValidatePtr2(ReaProject* handle, void* pointer, const char* type)
+{
+    if (strcmp(type, "ReaProject*") == 0)
+    {
+        int id = (int)(INT_PTR)pointer;
+        return id == fakeReaper.projectId || fakeReaper.otherProjects.count(id) > 0;
+    }
+    const std::vector<FakeItem*>& items = GetProject(handle)->items;
+    return std::find(items.begin(), items.end(), (FakeItem*)pointer) != items.end();
+}
+
+static bool FakeDeleteTrackMediaItem(MediaTrack* track, MediaItem* item)
+{
+    std::vector<FakeItem*>& items = GetTrackProject(track)->items;
     items.erase(std::remove(items.begin(), items.end(), (FakeItem*)item), items.end());
     delete (FakeItem*)item;
     return true;
@@ -531,6 +621,9 @@ void ResetFakeReaper()
 {
     for (FakeItem* item : fakeReaper.items)
         delete item;
+    for (std::pair<const int, FakeProject>& other : fakeReaper.otherProjects)
+        for (FakeItem* item : other.second.items)
+            delete item;
     fakeReaper = FakeReaper();
 
 #define FAKE(name) name = Unchecked<Fake##name>::call
@@ -556,6 +649,7 @@ void ResetFakeReaper()
     FAKE(GetPlayPosition);
     FAKE(GetPlayPosition2);
     FAKE(GetPlayState);
+    FAKE(GetPlayStateEx);
     FAKE(GetProjectLength);
     FAKE(GetResourcePath);
     FAKE(GetSetRepeat);
@@ -568,9 +662,12 @@ void ResetFakeReaper()
     FAKE(Master_GetTempo);
     FAKE(OnPlayButton);
     FAKE(OnStopButton);
+    FAKE(OnStopButtonEx);
     FAKE(PreventUIRefresh);
+    FAKE(SelectProjectInstance);
     FAKE(SetCurrentBPM);
     FAKE(SetEditCurPos);
+    FAKE(SetEditCurPos2);
     FAKE(SetExtState);
     FAKE(SetTempoTimeSigMarker);
     FAKE(TimeMap2_beatsToTime);
@@ -587,27 +684,52 @@ void ResetFakeReaper()
 #undef FAKE
 }
 
-void AdvancePlayback(double seconds)
+static void Advance(FakeProject* project, double seconds)
 {
-    if ((fakeReaper.playState & 1) == 0)
+    if ((project->playState & 1) == 0)
         return;
-    double previous = fakeReaper.playPosition;
-    double wait = std::min(seconds, fakeReaper.startDelay);
-    fakeReaper.startDelay -= wait;
+    double previous = project->playPosition;
+    double wait = std::min(seconds, project->startDelay);
+    project->startDelay -= wait;
     seconds -= wait;
-    fakeReaper.playPosition += seconds * fakeReaper.playRate;
-    fakeReaper.nextBlockPosition = fakeReaper.playPosition;
-    if (fakeReaper.queuedRegion == 0)
+    project->playPosition += seconds * project->playRate;
+    project->nextBlockPosition = project->playPosition;
+    if (project->queuedRegion == 0)
         return;
-    for (const FakeRegion& current : fakeReaper.regions)
+    for (const FakeRegion& current : project->regions)
     {
-        if (previous < current.start - 1e-9 || previous >= current.end || fakeReaper.playPosition < current.end)
+        if (previous < current.start - 1e-9 || previous >= current.end || project->playPosition < current.end)
             continue;
-        for (const FakeRegion& target : fakeReaper.regions)
-            if (target.id == fakeReaper.queuedRegion)
-                fakeReaper.playPosition = target.start + fakeReaper.playPosition - current.end;
-        fakeReaper.nextBlockPosition = fakeReaper.playPosition;
-        fakeReaper.queuedRegion = 0;
+        for (const FakeRegion& target : project->regions)
+            if (target.id == project->queuedRegion)
+                project->playPosition = target.start + project->playPosition - current.end;
+        project->nextBlockPosition = project->playPosition;
+        project->queuedRegion = 0;
         return;
     }
+}
+
+void AdvancePlayback(double seconds)
+{
+    Advance(&fakeReaper, seconds);
+    for (std::pair<const int, FakeProject>& other : fakeReaper.otherProjects)
+        Advance(&other.second, seconds);
+}
+
+void ShowProject(int id)
+{
+    if (id == fakeReaper.projectId)
+        return;
+    FakeProject* current = &fakeReaper;
+    fakeReaper.otherProjects[fakeReaper.projectId] = *current;
+    *current = fakeReaper.otherProjects[id];
+    fakeReaper.otherProjects.erase(id);
+    fakeReaper.projectId = id;
+}
+
+void CloseProject(int id)
+{
+    for (FakeItem* item : fakeReaper.otherProjects.at(id).items)
+        delete item;
+    fakeReaper.otherProjects.erase(id);
 }

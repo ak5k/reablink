@@ -25,12 +25,10 @@ struct FakeItem
 {
     double start;
     double end;
+    class MediaTrack* track;
 };
 
-// Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
-// playback starts in the next audio buffer, GetPlayPosition2 lags behind a start, a 0/0 time signature removes the
-// marker's own one, and a tempo change keeps the cursor and later markers and regions at their musical position.
-struct FakeReaper
+struct FakeProject
 {
     double projectBpm = 120.;
     std::vector<FakeMarker> markers;
@@ -45,14 +43,26 @@ struct FakeReaper
     double cursor = 0.;
     double startDelay = 0.; // until the first buffer that begins after OnPlayButton
     double playRate = 1.;
-    int playRateChangeCount = 0;
-    double outputLatency = 0.;
     double length = 0.;
     bool repeat = false;
     double loopStart = 0.;
     double loopEnd = 0.;
-    std::map<int, bool> toggleStates; // by action
     int queuedRegion = 0;
+};
+
+// Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
+// playback starts in the next audio buffer, GetPlayPosition2 lags behind a start, a 0/0 time signature removes the
+// marker's own one, a tempo change keeps the cursor and later markers and regions at their musical position, and a
+// project keeps playing when another tab is shown. The project in the current tab is the base, so tests reach it
+// directly.
+struct FakeReaper : FakeProject
+{
+    int projectId = 1;
+    std::map<int, FakeProject> otherProjects; // open in other tabs, by id
+
+    int playRateChangeCount = 0;
+    double outputLatency = 0.;
+    std::map<int, bool> toggleStates; // by action
     int stopCount = 0;
     int playCount = 0;
     int redrawCount = 0;
@@ -75,3 +85,5 @@ extern FakeReaper fakeReaper;
 void ResetFakeReaper();
 void AdvancePlayback(double seconds);
 void RunTimer(); // one tick, when a timer is set
+void ShowProject(int id); // switches tabs, and opens a new project for a new id
+void CloseProject(int id);
