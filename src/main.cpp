@@ -31,6 +31,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(CSurf_OnPlayRateChange),
         REQUIRED_API(CountProjectMarkers),
         REQUIRED_API(CountTakes),
+        REQUIRED_API(CountTempoTimeSigMarkers),
         REQUIRED_API(CountTrackMediaItems),
         REQUIRED_API(CreateNewMIDIItemInProj),
         REQUIRED_API(DeleteProjectMarker),

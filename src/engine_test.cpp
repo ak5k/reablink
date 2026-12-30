@@ -368,6 +368,35 @@ TEST_F(EngineTest, ProjectWithoutMarkersGetsNone)
     EXPECT_TRUE(fakeReaper.markers.empty());
 }
 
+TEST_F(EngineTest, LaunchInAProjectWithoutMarkersLeavesNone)
+{
+    connect(1);
+    fakeReaper.projectNumerator = 3;
+    followSession();
+    session->setTempo(140., now);
+    session->setIsPlaying(true, now);
+    run(20);
+    EXPECT_EQ(fakeReaper.markers.size(), 2u);
+    session->setTempo(150., now); // during the count-in
+    run(180);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_TRUE(fakeReaper.markers.empty());
+    EXPECT_NEAR(fakeReaper.projectBpm, 150., 1e-3);
+    EXPECT_EQ(engine.quantum(), 3.);
+}
+
+TEST_F(EngineTest, LaunchKeepsAMarkerAddedDuringTheCountIn)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    fakeReaper.markers.insert(fakeReaper.markers.begin() + 1, {1., 100., 4, 4, false});
+    run(200);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_EQ(fakeReaper.markers.size(), 2u); // with the one at 0 s, whose tempo still counts
+}
+
 TEST_F(EngineTest, LoadingAProjectKeepsTheSessionTempo)
 {
     connect(1);

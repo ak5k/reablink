@@ -33,6 +33,8 @@ struct FakeItem
 struct FakeProject
 {
     double projectBpm = 120.;
+    int projectNumerator = 4;
+    int projectDenominator = 4;
     std::vector<FakeMarker> markers;
     std::vector<FakeRegion> regions;
     std::vector<FakeItem*> items;
@@ -54,9 +56,9 @@ struct FakeProject
 
 // Models what REAPER 7.86 was measured to do: OnPlayButton and OnStopButton take effect at once,
 // playback starts in the next audio buffer, GetPlayPosition2 lags behind a start, a 0/0 time signature removes the
-// marker's own one, a tempo change keeps the cursor and later markers and regions at their musical position, and a
-// project keeps playing when another tab is shown. The project in the current tab is the base, so tests reach it
-// directly.
+// marker's own one, the first marker of a project brings one with the project's tempo at 0 s, a tempo change keeps the
+// cursor and later markers and regions at their musical position, and a project keeps playing when another tab is
+// shown. The project in the current tab is the base, so tests reach it directly.
 struct FakeReaper : FakeProject
 {
     int projectId = 1;

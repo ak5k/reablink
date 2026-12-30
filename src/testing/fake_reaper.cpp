@@ -57,9 +57,9 @@ struct Signature
 static std::vector<FakeMarker> GetSegments(const FakeProject* project)
 {
     std::vector<FakeMarker> segments;
-    Signature signature = {4, 4};
+    Signature signature = {project->projectNumerator, project->projectDenominator};
     if (project->markers.empty() || project->markers[0].time > 0.)
-        segments.push_back({0., project->projectBpm, 4, 4, false});
+        segments.push_back({0., project->projectBpm, signature.numerator, signature.denominator, false});
     for (const FakeMarker& marker : project->markers)
     {
         if (marker.numerator > 0)
@@ -289,10 +289,17 @@ static bool FakeSetTempoTimeSigMarker(
         ChangeTempo(project, &marker.bpm, bpm);
         return true;
     }
+    if (project->markers.empty() && time > 0.)
+        project->markers.push_back(GetSegments(project)[0]);
     FakeMarker marker = {time, bpm, numerator, denominator, linear};
     int position = FakeFindTempoTimeSigMarker(handle, time) + 1;
     project->markers.insert(project->markers.begin() + position, marker);
     return true;
+}
+
+static int FakeCountTempoTimeSigMarkers(ReaProject* handle)
+{
+    return (int)GetProject(handle)->markers.size();
 }
 
 static bool FakeDeleteTempoTimeSigMarker(ReaProject* handle, int index)
@@ -686,6 +693,7 @@ void ResetFakeReaper()
     FAKE(CSurf_OnPlayRateChange);
     FAKE(CountProjectMarkers);
     FAKE(CountTakes);
+    FAKE(CountTempoTimeSigMarkers);
     FAKE(CountTrackMediaItems);
     FAKE(CreateNewMIDIItemInProj);
     FAKE(DeleteProjectMarker);

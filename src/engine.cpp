@@ -118,16 +118,16 @@ static ActiveTempo GetActiveTempo(ReaProject* project, double time)
 }
 
 // Changes the tempo in effect at a position without moving its marker.
-static bool SetActiveTempo(double time, double bpm)
+static bool SetActiveTempo(ReaProject* project, double time, double bpm)
 {
-    ActiveTempo tempo = GetActiveTempo(nullptr, time);
+    ActiveTempo tempo = GetActiveTempo(project, time);
     if (IsSameTempo(tempo.bpm, bpm))
         return false;
     if (tempo.index < 0)
-        SetCurrentBPM(nullptr, bpm, false);
+        SetCurrentBPM(project, bpm, false);
     else
         SetTempoTimeSigMarker(
-            nullptr,
+            project,
             tempo.index,
             tempo.time,
             -1,
@@ -540,12 +540,14 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
 
     // A tempo change moves the measures after it, so find the target again.
     if (!isLeading)
-        SetActiveTempo(GetLaunchTarget(), bpm);
+        SetActiveTempo(nullptr, GetLaunchTarget(), bpm);
     double target = GetLaunchTarget();
     ActiveTempo targetTempo = GetActiveTempo(nullptr, target);
     mTargetStart = target;
     mTargetRegion = AddProjectMarker2(nullptr, true, target, target + quantumTime, TARGET_NAME, -1, 0);
 
+    // The first marker of a project makes REAPER add another one at 0 s.
+    mFirstMarkerAdded = CountTempoTimeSigMarkers(nullptr) == 0;
     double start = GetMeasureAt(GetProjectLength(nullptr)).end;
     SetTempoTimeSigMarker(nullptr, -1, start, -1, -1., bpm, targetTempo.numerator, targetTempo.denominator, false);
     mPrerollRegion = AddProjectMarker2(nullptr, true, start, start + quantumTime, PREROLL_NAME, -1, 0);
@@ -621,6 +623,12 @@ void Engine::removePreroll()
     {
         RemoveLaunchLeftovers(mProject);
     }
+    if (mFirstMarkerAdded && CountTempoTimeSigMarkers(mProject) == 1)
+    {
+        double bpm = GetActiveTempo(mProject, 0.).bpm;
+        DeleteTempoMarkerAt(mProject, 0.);
+        SetActiveTempo(mProject, 0., bpm);
+    }
     PreventUIRefresh(-3);
 
     mLaunchStage = LAUNCH_NONE;
@@ -674,7 +682,7 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
         mTempoPendingAtTarget = mTempoPendingAtTarget || (isLaunching && mTempoPending);
         mTempoPending = mPlaying && IsInLastLoopBeat(position);
         if (!mTempoPending)
-            mTempoMapChanged = SetActiveTempo(position, session->tempo()) || mTempoMapChanged;
+            mTempoMapChanged = SetActiveTempo(nullptr, position, session->tempo()) || mTempoMapChanged;
     }
     else if (mMaster ? sessionChanged || hostChanged : hostChanged && !isLaunching)
     {

@@ -126,6 +126,7 @@ private:
     double mPrerollQuantum{4.};
     double mPrerollBeatTime{0.5}; // seconds
     MediaItem* mPrerollItem{nullptr};
+    bool mFirstMarkerAdded{false}; // at 0 s, by REAPER
 
     // Tempo and time signature, as seen in the last tick
     bool mTempoKnown{false};
