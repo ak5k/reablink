@@ -6,6 +6,8 @@
 #include <cmath>
 #include <gtest/gtest.h>
 #include <memory>
+#include <WDL/wdltypes.h>
+#include <reaper_plugin_functions.h>
 
 using reablink::Engine;
 using reablink::TickInput;
@@ -597,6 +599,36 @@ TEST_F(EngineTest, LeftoversOfASavedLaunchAreRemoved)
     run(300);
     EXPECT_TRUE(fakeReaper.regions.empty());
     EXPECT_EQ(fakeReaper.markers.size(), 1u);
+}
+
+TEST_F(EngineTest, OnlyTheItemOfASavedLaunchIsRemoved)
+{
+    connect(1);
+    fakeReaper.trackCount = 2;
+    fakeReaper.markers = {
+        {0., 120., 4, 4, false},
+        {8., 120., 4, 4, false}
+    };
+    fakeReaper.regions = {
+        {5, 0.,  2.,   "reablink target"},
+        {6, 8., 10., "reablink pre-roll"}
+    };
+    fakeReaper.nextRegionId = 7;
+    MediaTrack* first = GetTrack(nullptr, 0);
+    fakeReaper.items = {
+        new FakeItem{8., 10., first, 0, true}, // the count-in's
+        new FakeItem{8., 10., first, 1, true}, // the rest is the user's
+        new FakeItem{8., 10., first, 0, false},
+        new FakeItem{8., 11., first, 0, true},
+        new FakeItem{0., 2., first, 0, true},
+        new FakeItem{8., 10., GetTrack(nullptr, 1), 0, true},
+    };
+    std::vector<FakeItem*> users(fakeReaper.items.begin() + 1, fakeReaper.items.end());
+    followSession();
+    session->setIsPlaying(true, now);
+    run(300);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_EQ(fakeReaper.items, users);
 }
 
 TEST_F(EngineTest, OnlyRealChangesNeedACommit)

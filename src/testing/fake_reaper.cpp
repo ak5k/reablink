@@ -488,8 +488,60 @@ static MediaTrack* FakeGetMediaItem_Track(MediaItem* item)
 static MediaItem* FakeCreateNewMIDIItemInProj(MediaTrack* track, double start, double end, const bool*)
 {
     std::vector<FakeItem*>& items = GetTrackProject(track)->items;
-    items.push_back(new FakeItem{start, end, track});
+    items.push_back(new FakeItem{start, end, track, 0, true});
     return (MediaItem*)items.back();
+}
+
+static std::vector<FakeItem*> GetTrackItems(MediaTrack* track)
+{
+    std::vector<FakeItem*> items;
+    for (FakeItem* item : GetTrackProject(track)->items)
+        if (item->track == track)
+            items.push_back(item);
+    return items;
+}
+
+static int FakeCountTrackMediaItems(MediaTrack* track)
+{
+    return (int)GetTrackItems(track).size();
+}
+
+static MediaItem* FakeGetTrackMediaItem(MediaTrack* track, int index)
+{
+    return (MediaItem*)GetTrackItems(track)[index];
+}
+
+static double FakeGetMediaItemInfo_Value(MediaItem* item, const char* name)
+{
+    const FakeItem* fake = (FakeItem*)item;
+    if (strcmp(name, "D_POSITION") == 0)
+        return fake->start;
+    return strcmp(name, "D_LENGTH") == 0 ? fake->end - fake->start : 0.;
+}
+
+// Every item has one take, which is the item itself.
+static int FakeCountTakes(MediaItem*)
+{
+    return 1;
+}
+
+static MediaItem_Take* FakeGetActiveTake(MediaItem* item)
+{
+    return (MediaItem_Take*)item;
+}
+
+static bool FakeTakeIsMIDI(MediaItem_Take* take)
+{
+    return ((FakeItem*)take)->isMidi;
+}
+
+static int FakeMIDI_CountEvts(MediaItem_Take* take, int* notes, int* controls, int* texts)
+{
+    int count = ((FakeItem*)take)->eventCount;
+    *notes = count;
+    *controls = 0;
+    *texts = 0;
+    return count;
 }
 
 static bool FakeValidatePtr2(ReaProject* handle, void* pointer, const char* type)
@@ -633,6 +685,8 @@ void ResetFakeReaper()
     FAKE(Audio_RegHardwareHook);
     FAKE(CSurf_OnPlayRateChange);
     FAKE(CountProjectMarkers);
+    FAKE(CountTakes);
+    FAKE(CountTrackMediaItems);
     FAKE(CreateNewMIDIItemInProj);
     FAKE(DeleteProjectMarker);
     FAKE(DeleteProjectMarkerByIndex);
@@ -641,9 +695,11 @@ void ResetFakeReaper()
     FAKE(EnumProjectMarkers2);
     FAKE(EnumProjects);
     FAKE(FindTempoTimeSigMarker);
+    FAKE(GetActiveTake);
     FAKE(GetCursorPosition);
     FAKE(GetExtState);
     FAKE(GetLastMarkerAndCurRegion);
+    FAKE(GetMediaItemInfo_Value);
     FAKE(GetMediaItem_Track);
     FAKE(GetOutputLatency);
     FAKE(GetPlayPosition);
@@ -657,7 +713,9 @@ void ResetFakeReaper()
     FAKE(GetTempoTimeSigMarker);
     FAKE(GetToggleCommandState);
     FAKE(GetTrack);
+    FAKE(GetTrackMediaItem);
     FAKE(GoToRegion);
+    FAKE(MIDI_CountEvts);
     FAKE(Master_GetPlayRate);
     FAKE(Master_GetTempo);
     FAKE(OnPlayButton);
@@ -670,6 +728,7 @@ void ResetFakeReaper()
     FAKE(SetEditCurPos2);
     FAKE(SetExtState);
     FAKE(SetTempoTimeSigMarker);
+    FAKE(TakeIsMIDI);
     FAKE(TimeMap2_beatsToTime);
     FAKE(TimeMap2_timeToBeats);
     FAKE(TimeMap2_timeToQN);

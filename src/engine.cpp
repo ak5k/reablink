@@ -14,7 +14,7 @@
 #define TEMPO_TOLERANCE       1e-6 // BPM
 #define LINK_MIN_TEMPO        20.
 #define LINK_MAX_TEMPO        999.
-#define MARKER_TIME_TOLERANCE 1e-3  // seconds
+#define MARKER_TIME_TOLERANCE 1e-3  // seconds, also for regions and items
 #define BEAT_TOLERANCE        1e-6  // beats
 #define TRANSPORT_START_TIME  0.003 // seconds that OnPlayButton takes, as measured in REAPER 7.86
 #define MIN_COUNT_IN_TIME     0.1   // seconds, a few ticks
@@ -148,23 +148,51 @@ static bool DeleteTempoMarkerAt(ReaProject* project, double time)
     return DeleteTempoTimeSigMarker(project, tempo.index);
 }
 
+// Deletes the item that preparePreroll created. An item with content or a different length is the user's.
+static void DeletePrerollItem(ReaProject* project, double start, double end)
+{
+    MediaTrack* track = GetTrack(project, 0);
+    if (!track)
+        return;
+    for (int i = CountTrackMediaItems(track) - 1; i >= 0; i--)
+    {
+        MediaItem* item = GetTrackMediaItem(track, i);
+        if (Differs(GetMediaItemInfo_Value(item, "D_POSITION"), start, MARKER_TIME_TOLERANCE)
+            || Differs(GetMediaItemInfo_Value(item, "D_LENGTH"), end - start, MARKER_TIME_TOLERANCE)
+            || CountTakes(item) != 1)
+            continue;
+        MediaItem_Take* take = GetActiveTake(item);
+        int notes = 0;
+        int controls = 0;
+        int texts = 0;
+        if (!take || !TakeIsMIDI(take))
+            continue;
+        MIDI_CountEvts(take, &notes, &controls, &texts);
+        if (notes + controls + texts == 0)
+            DeleteTrackMediaItem(track, item);
+    }
+}
+
 // Finds a launch's regions by name: after a project was saved in the middle of one, or when the
-// count-in was moved. Looks at every marker in the project.
+// count-in was moved. Looks at every marker in the project, and at every item on the first track.
 static void RemoveLaunchLeftovers(ReaProject* project)
 {
     for (int i = CountProjectMarkers(project, nullptr, nullptr) - 1; i >= 0; i--)
     {
         bool isRegion = false;
         double start = 0.;
+        double end = 0.;
         const char* name = nullptr;
-        if (!EnumProjectMarkers2(project, i, &isRegion, &start, nullptr, &name, nullptr) || !isRegion || !name)
+        if (!EnumProjectMarkers2(project, i, &isRegion, &start, &end, &name, nullptr) || !isRegion || !name)
             continue;
         bool isPreroll = strcmp(name, PREROLL_NAME) == 0;
         if (!isPreroll && strcmp(name, TARGET_NAME) != 0)
             continue;
         DeleteProjectMarkerByIndex(project, i);
-        if (isPreroll)
-            DeleteTempoMarkerAt(project, start);
+        if (!isPreroll)
+            continue;
+        DeletePrerollItem(project, start, end);
+        DeleteTempoMarkerAt(project, start);
     }
 }
 
