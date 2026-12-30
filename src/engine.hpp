@@ -37,7 +37,8 @@ struct ActiveTempo
 
 // Keeps REAPER and a Link session in step. The tick is realtime critical although it runs on the main
 // thread: no allocations, locks or waits, no work that grows with the project except when a launch
-// is prepared, and nothing slow between reading the time and starting the transport.
+// is prepared or cut short, no tab changes except to restore the play rate of a tab that the user left,
+// and nothing slow between reading the time and starting the transport.
 //
 // Puppet follows the session, Master leads its tempo and beat.
 class Engine
@@ -77,13 +78,14 @@ private:
     void update(const TickInput& input, ableton::Link::SessionState* session);
     void updateProject();
     void leaveProject();
-    bool isSessionPlaying(const TickInput& input, const ableton::Link::SessionState* session);
+    bool shouldPlay(const TickInput& input, const ableton::Link::SessionState* session);
     void updateTransport(const TickInput& input, ableton::Link::SessionState* session);
     void launch(const TickInput& input, ableton::Link::SessionState* session);
     void startTransport();
     void preparePreroll(const TickInput& input, ableton::Link::SessionState* session);
     void startPreroll(const TickInput& input, ableton::Link::SessionState* session);
     void updateLaunch(const TickInput& input, ableton::Link::SessionState* session);
+    void abortLaunch();
     void removePreroll();
     void beginPlaying();
     bool isPositionValid();

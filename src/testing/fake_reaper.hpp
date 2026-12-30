@@ -28,6 +28,7 @@ struct FakeItem
     class MediaTrack* track;
     int eventCount;
     bool isMidi;
+    int takeCount = 1;
 };
 
 struct FakeProject

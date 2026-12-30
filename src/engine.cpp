@@ -20,7 +20,7 @@
 #define TRANSPORT_START_TIME  0.003 // seconds that OnPlayButton takes, as measured in REAPER 7.86
 #define MIN_COUNT_IN_TIME     0.1   // seconds, a few ticks
 #define MIN_AWAITED_TIME      0.1   // seconds, more than the buffer that peers start and stop ahead
-#define QUANTUM_TOLERANCE     1e-3  // beats
+#define QUANTUM_TOLERANCE     1e-3  // beats, covers a start time that a peer rounded to microseconds
 
 // Phase correction
 #define PHASE_AVERAGE_COUNT 32 // ticks, half a second
@@ -366,11 +366,7 @@ void Engine::leaveProject()
 {
     if (ValidatePtr2(nullptr, mProject, "ReaProject*")) // not closed
     {
-        bool isCountingIn = mLaunchStage == LAUNCH_STARTED || mLaunchStage == LAUNCH_QUEUED;
-        if (mLaunchStage != LAUNCH_NONE)
-            removePreroll();
-        if (isCountingIn && IsPlayingInTab(mProject))
-            SetEditCurPos2(mProject, mTargetStart, false, true);
+        abortLaunch();
         if (mPlayRateChanged && Master_GetPlayRate(mProject) != mUserPlayRate)
             SetPlayRateInTab(mProject, mUserPlayRate);
     }
@@ -428,7 +424,7 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
 
 // Whether REAPER should play for the session by now. A start or stop well ahead waits for its time;
 // a quantized start counts in during the quantum before it.
-bool Engine::isSessionPlaying(const TickInput& input, const ableton::Link::SessionState* session)
+bool Engine::shouldPlay(const TickInput& input, const ableton::Link::SessionState* session)
 {
     bool isPlaying = session->isPlaying();
     if (isPlaying == (mPlaying || mBackgroundProject))
@@ -453,29 +449,35 @@ bool Engine::isSessionPlaying(const TickInput& input, const ableton::Link::Sessi
 void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState* session)
 {
     bool hostPlaying = IsHostPlaying();
-    bool sessionPlaying = isSessionPlaying(input, session);
+    bool shouldHostPlay = shouldPlay(input, session);
 
-    if (hostPlaying) // this tab takes over
+    bool takesOver = hostPlaying && mBackgroundProject && mBackgroundProject != mProject;
+    if (hostPlaying)
         mBackgroundProject = nullptr;
     if (mBackgroundProject)
     {
         bool isBackgroundPlaying = IsPlayingInTab(mBackgroundProject);
-        if (sessionPlaying && isBackgroundPlaying)
+        if (shouldHostPlay && isBackgroundPlaying)
             return;
-        if (sessionPlaying)
+        if (shouldHostPlay)
             session->setIsPlaying(false, input.hostTime);
         else if (isBackgroundPlaying)
             OnStopButtonEx(mBackgroundProject);
         mBackgroundProject = nullptr;
-        sessionPlaying = false;
+        shouldHostPlay = false;
     }
 
-    if (!mPlaying && sessionPlaying)
+    if (!mPlaying && shouldHostPlay)
     {
         if (hostPlaying) // both already run, for example when Puppet is enabled mid-song
+        {
             beginPlaying();
+            mStartedLocally = takesOver;
+        }
         else
+        {
             launch(input, session);
+        }
     }
     else if (!mPlaying && hostPlaying && !mHostWasPlaying)
     {
@@ -483,7 +485,7 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
         beginPlaying();
         mStartedLocally = true;
     }
-    else if (mPlaying && !sessionPlaying)
+    else if (mPlaying && !shouldHostPlay)
     {
         OnStopButton();
         finishPlaying();
@@ -526,8 +528,7 @@ void Engine::beginPlaying()
 
 void Engine::finishPlaying()
 {
-    if (mLaunchStage != LAUNCH_NONE)
-        removePreroll();
+    abortLaunch();
     if (mPlayRateChanged)
         CSurf_OnPlayRateChange(mUserPlayRate);
     mPlayRateChanged = false;
@@ -644,6 +645,17 @@ void Engine::updateLaunch(const TickInput& input, ableton::Link::SessionState* s
     }
 }
 
+// Moves REAPER from the count-in to the target, whether it plays on or not.
+void Engine::abortLaunch()
+{
+    if (mLaunchStage == LAUNCH_NONE)
+        return;
+    bool isCountingIn = mLaunchStage != LAUNCH_PREPARED;
+    removePreroll();
+    if (isCountingIn)
+        SetEditCurPos2(mProject, mTargetStart, false, true);
+}
+
 void Engine::removePreroll()
 {
     PreventUIRefresh(3);
@@ -697,16 +709,19 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
 
 // Whichever side changed since the last tick passes its tempo to the other. While REAPER is stopped,
 // only an edit counts as its change; moving the cursor into another tempo does not. The tempo that it
-// then starts in does: a local start brings it to the session, while a start from the session adopts
+// then starts in does: a local start brings it to the session, while a Puppet that a peer starts adopts
 // the session's. A Master overrides the peers' tempo with the tempo that it is heard at, its play rate
-// included; only a request made through ReaBlink changes it.
+// included; only a request made through ReaBlink changes it. While another tab plays for the session,
+// this one's tempo is not heard and stays out of it.
 void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* session)
 {
     double position = GetHostPosition();
     ActiveTempo host = GetActiveTempo(nullptr, position);
     bool isLaunching = mLaunchStage != LAUNCH_NONE;
-    double rate = masterRate();
-    if (Differs(rate, mMasterRate, PLAY_RATE_TOLERANCE)) // also when Master was turned on or off
+    // When Master is turned off, its count-in goes on at the same speed until it lands.
+    double rate = isLaunching && !mMaster ? mMasterRate : masterRate();
+    // A stopped Puppet that was Master keeps its tempo and play rate.
+    if (Differs(rate, mMasterRate, PLAY_RATE_TOLERANCE) && (mMaster || mPlaying))
         mTempoKnown = false;
 
     // Without peers there is no session to join, so REAPER's tempo wins at first.
@@ -724,7 +739,7 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
         if (!mTempoPending)
             mTempoMapChanged = SetActiveTempo(nullptr, position, session->tempo() / rate) || mTempoMapChanged;
     }
-    else if (mMaster ? sessionChanged || hostChanged : hostChanged && !isLaunching)
+    else if (!mBackgroundProject && (mMaster ? sessionChanged || hostChanged : hostChanged && !isLaunching))
     {
         pushTempo(host.bpm * rate, input, session);
     }

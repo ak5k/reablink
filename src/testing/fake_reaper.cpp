@@ -39,10 +39,16 @@ static ReaProject* ToHandle(int projectId)
     return (ReaProject*)(INT_PTR)projectId;
 }
 
+// A null handle means the current tab.
+static int ToProjectId(void* handle)
+{
+    return handle ? (int)(INT_PTR)handle : fakeReaper.projectId;
+}
+
 static FakeProject* GetProject(ReaProject* handle)
 {
-    int id = (int)(INT_PTR)handle;
-    if (id == 0 || id == fakeReaper.projectId)
+    int id = ToProjectId(handle);
+    if (id == fakeReaper.projectId)
         return &fakeReaper;
     return &fakeReaper.otherProjects.at(id);
 }
@@ -199,7 +205,7 @@ static void FakeSetEditCurPos2(ReaProject* handle, double time, bool, bool seekP
 
 static void FakeSelectProjectInstance(ReaProject* handle)
 {
-    ShowProject((int)(INT_PTR)handle);
+    ShowProject(ToProjectId(handle));
 }
 
 static double FakeMaster_GetPlayRate(ReaProject* handle)
@@ -478,7 +484,7 @@ static MediaTrack* ToTrack(int projectId, int index)
 
 static MediaTrack* FakeGetTrack(ReaProject* handle, int index)
 {
-    int projectId = handle ? (int)(INT_PTR)handle : fakeReaper.projectId;
+    int projectId = ToProjectId(handle);
     return index < GetProject(handle)->trackCount ? ToTrack(projectId, index) : nullptr;
 }
 
@@ -526,12 +532,12 @@ static double FakeGetMediaItemInfo_Value(MediaItem* item, const char* name)
     return strcmp(name, "D_LENGTH") == 0 ? fake->end - fake->start : 0.;
 }
 
-// Every item has one take, which is the item itself.
-static int FakeCountTakes(MediaItem*)
+static int FakeCountTakes(MediaItem* item)
 {
-    return 1;
+    return ((FakeItem*)item)->takeCount;
 }
 
+// The active take is the item itself.
 static MediaItem_Take* FakeGetActiveTake(MediaItem* item)
 {
     return (MediaItem_Take*)item;
@@ -555,7 +561,7 @@ static bool FakeValidatePtr2(ReaProject* handle, void* pointer, const char* type
 {
     if (strcmp(type, "ReaProject*") == 0)
     {
-        int id = (int)(INT_PTR)pointer;
+        int id = ToProjectId(pointer);
         return id == fakeReaper.projectId || fakeReaper.otherProjects.count(id) > 0;
     }
     const std::vector<FakeItem*>& items = GetProject(handle)->items;

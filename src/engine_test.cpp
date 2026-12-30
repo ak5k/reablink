@@ -91,6 +91,13 @@ protected:
         };
     }
 
+    void startCountIn()
+    {
+        session->setIsPlaying(true, now);
+        run(10);
+        ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    }
+
     // The user presses play or record.
     void startLocally(int playState)
     {
@@ -389,8 +396,7 @@ TEST_F(EngineTest, LaunchKeepsAMarkerAddedDuringTheCountIn)
 {
     connect(1);
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
+    startCountIn();
     fakeReaper.markers.insert(fakeReaper.markers.begin() + 1, {1., 100., 4, 4, false});
     run(200);
     EXPECT_TRUE(fakeReaper.regions.empty());
@@ -676,7 +682,7 @@ TEST_F(EngineTest, FutureStopIsOnTime)
 // Peers announce a start or stop about one buffer ahead.
 TEST_F(EngineTest, StartAndStopInTheNextBufferActAtOnce)
 {
-    const int offsets[] = {-5000, 0, 20, 90}; // ms
+    int offsets[] = {-5000, 0, 20, 90}; // ms
     for (int offset : offsets)
     {
         SCOPED_TRACE(offset);
@@ -747,6 +753,7 @@ TEST_F(EngineTest, OnlyTheItemOfASavedLaunchIsRemoved)
         new FakeItem{8., 10., first, 0, false},
         new FakeItem{8., 11., first, 0, true},
         new FakeItem{0., 2., first, 0, true},
+        new FakeItem{8., 10., first, 0, true, 2},
         new FakeItem{8., 10., GetTrack(nullptr, 1), 0, true},
     };
     std::vector<FakeItem*> users(fakeReaper.items.begin() + 1, fakeReaper.items.end());
@@ -845,9 +852,7 @@ TEST_F(EngineTest, SwitchingTabsDuringTheCountInRestoresTheOldProject)
     fakeReaper.playRate = 1.25;
     fakeReaper.cursor = 4.;
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
-    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    startCountIn();
     ShowProject(2);
     run(1);
 
@@ -867,8 +872,7 @@ TEST_F(EngineTest, OpeningAProjectInANewTabRestoresTheOldOne)
 {
     connect(1);
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
+    startCountIn();
     engine.forgetProject(); // REAPER announces the load first
     ShowProject(2);
     run(1);
@@ -892,9 +896,7 @@ TEST_F(EngineTest, LaunchIsForgottenWhenItsProjectIsReplaced)
 {
     connect(1);
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
-    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    startCountIn();
     engine.forgetProject();
     for (FakeRegion& region : fakeReaper.regions) // the loaded project happens to use the same ids
         region.name = "verse";
@@ -906,8 +908,7 @@ TEST_F(EngineTest, ClosingTheProjectDuringTheCountInIsHarmless)
 {
     connect(1);
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
+    startCountIn();
     ShowProject(2);
     CloseProject(1);
     run(3);
@@ -969,6 +970,30 @@ TEST_F(EngineTest, PlayingInTheNewTabTakesOver)
     fakeReaper.playState = 0;
     run(2);
     EXPECT_FALSE(session->isPlaying());
+}
+
+TEST_F(EngineTest, PlayingInTheNewTabBringsItsTempo)
+{
+    followPlaying(0.);
+    run(20);
+    ShowProject(2);
+    setTwoTempos();
+    run(5);
+    fakeReaper.cursor = 9.;
+    run(3);
+    startLocally(1);
+    EXPECT_NEAR(session->tempo(), 90., 1e-3);
+}
+
+TEST_F(EngineTest, StoppedTabDoesNotLeadWhileTheOldOnePlays)
+{
+    engine.setMaster(true);
+    followPlaying(0.);
+    run(20);
+    ShowProject(2);
+    fakeReaper.projectBpm = 90.;
+    run(5);
+    EXPECT_NEAR(session->tempo(), 120., 1e-3);
 }
 
 TEST_F(EngineTest, QuantizedLaunchWorksWithoutTracks)
@@ -1150,9 +1175,7 @@ TEST_F(EngineTest, TempoRequestDuringMastersCountInHolds)
     connect(1);
     engine.setMaster(true);
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
-    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    startCountIn();
     engine.requestTempo(130.);
     run(20);
     session->setTempo(90., now); // a peer's change is still overridden
@@ -1180,8 +1203,7 @@ TEST_F(EngineTest, TempoRequestHoldsWhenMastersCountInIsStopped)
     connect(1);
     engine.setMaster(true);
     followSession();
-    session->setIsPlaying(true, now);
-    run(10);
+    startCountIn();
     engine.requestTempo(130.);
     run(3);
     session->setIsPlaying(false, now);
@@ -1300,6 +1322,54 @@ TEST_F(EngineTest, TurningMasterOffKeepsTheHeardTempo)
     EXPECT_NEAR(session->tempo(), 150., 1e-3);
     EXPECT_NEAR(fakeReaper.projectBpm, 150., 1e-3);
     EXPECT_EQ(fakeReaper.playRate, 1.);
+}
+
+TEST_F(EngineTest, TogglingMasterWhileStoppedChangesNoTempo)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    followSession();
+    for (int i = 0; i < 3; i++)
+    {
+        engine.setMaster(false);
+        run(2);
+        engine.setMaster(true);
+        run(2);
+    }
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    EXPECT_EQ(fakeReaper.projectBpm, 120.);
+}
+
+TEST_F(EngineTest, TurningMasterOffDuringTheCountInStillLandsInPhase)
+{
+    connect(1);
+    engine.setMaster(true);
+    fakeReaper.playRate = 1.25;
+    followSession();
+    startCountIn();
+    engine.setMaster(false);
+    run(200);
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_NEAR(session->tempo(), 150., 1e-3);
+    EXPECT_NEAR(std::fmod(fakeReaper.playPosition * 2.5, 4.), session->phaseAtTime(now, 4.), 0.03);
+}
+
+TEST_F(EngineTest, StoppingTheCountInLeavesOtherMarkersAlone)
+{
+    connect(1);
+    setTwoTempos();
+    engine.setMaster(true);
+    followSession();
+    startCountIn();
+    engine.requestTempo(130.);
+    run(3);
+    session->setIsPlaying(false, now);
+    run(3);
+    ASSERT_EQ(fakeReaper.markers.size(), 2u);
+    EXPECT_NEAR(fakeReaper.markers[0].bpm, 130., 1e-3);
+    EXPECT_EQ(fakeReaper.markers[1].bpm, 90.);
+    EXPECT_EQ(fakeReaper.cursor, 0.); // back from the count-in, at the target
 }
 
 TEST_F(EngineTest, MasterWithoutTempoPushStillIgnoresPeers)
