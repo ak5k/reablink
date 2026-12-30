@@ -681,6 +681,138 @@ TEST_F(EngineTest, StoppingDuringTheCountInCleansUp)
     EXPECT_TRUE(fakeReaper.markers.empty());
 }
 
+TEST_F(EngineTest, SwitchingTabsDuringTheCountInRestoresTheOldProject)
+{
+    connect(1);
+    fakeReaper.playRate = 1.25;
+    fakeReaper.cursor = 4.;
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    ShowProject(2);
+    run(1);
+
+    const FakeProject& old = fakeReaper.otherProjects[1];
+    EXPECT_EQ(fakeReaper.projectId, 2);
+    EXPECT_TRUE(old.regions.empty());
+    EXPECT_TRUE(old.markers.empty());
+    EXPECT_TRUE(old.items.empty());
+    EXPECT_EQ(old.playRate, 1.25);
+    EXPECT_EQ(old.playState, 1);
+    EXPECT_NEAR(old.playPosition, 4., 0.02); // at the target
+    EXPECT_TRUE(fakeReaper.regions.empty());
+    EXPECT_EQ(fakeReaper.playRate, 1.);
+}
+
+TEST_F(EngineTest, OpeningAProjectInANewTabRestoresTheOldOne)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    engine.forgetProject(); // REAPER announces the load first
+    ShowProject(2);
+    run(1);
+    EXPECT_TRUE(fakeReaper.otherProjects[1].regions.empty());
+    EXPECT_TRUE(fakeReaper.otherProjects[1].items.empty());
+}
+
+TEST_F(EngineTest, SwitchingTabsDuringACorrectionRestoresTheUsersPlayRate)
+{
+    fakeReaper.playRate = 1.25;
+    followPlaying(0.1);
+    run(100);
+    EXPECT_LT(fakeReaper.playRate, 1.);
+    ShowProject(2);
+    run(1);
+    EXPECT_EQ(fakeReaper.otherProjects[1].playRate, 1.25);
+    EXPECT_EQ(fakeReaper.playRate, 1.);
+}
+
+TEST_F(EngineTest, LaunchIsForgottenWhenItsProjectIsReplaced)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    ASSERT_EQ(fakeReaper.regions.size(), 2u);
+    engine.forgetProject();
+    for (FakeRegion& region : fakeReaper.regions) // the loaded project happens to use the same ids
+        region.name = "verse";
+    engine.setPuppet(false);
+    EXPECT_EQ(fakeReaper.regions.size(), 2u);
+}
+
+TEST_F(EngineTest, ClosingTheProjectDuringTheCountInIsHarmless)
+{
+    connect(1);
+    followSession();
+    session->setIsPlaying(true, now);
+    run(10);
+    ShowProject(2);
+    CloseProject(1);
+    run(3);
+    EXPECT_EQ(fakeReaper.playState, 0);
+    EXPECT_FALSE(session->isPlaying());
+}
+
+TEST_F(EngineTest, SessionKeepsPlayingWhileTheOldTabDoes)
+{
+    followPlaying(0.);
+    run(20);
+    ShowProject(2);
+    run(100);
+    EXPECT_TRUE(session->isPlaying());
+    EXPECT_EQ(fakeReaper.playState, 0);
+    EXPECT_EQ(fakeReaper.otherProjects[1].playState, 1);
+
+    ShowProject(1); // and back
+    run(200);
+    EXPECT_TRUE(session->isPlaying());
+    EXPECT_EQ(fakeReaper.playState, 1);
+    EXPECT_EQ(fakeReaper.playCount, 0);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 2e-3);
+}
+
+TEST_F(EngineTest, SessionStopsTheOldTab)
+{
+    followPlaying(0.);
+    run(20);
+    ShowProject(2);
+    run(5);
+    session->setIsPlaying(false, now);
+    run(3);
+    EXPECT_EQ(fakeReaper.otherProjects[1].playState, 0);
+    EXPECT_EQ(fakeReaper.stopCount, 1);
+}
+
+TEST_F(EngineTest, StoppingTheOldTabStopsTheSession)
+{
+    followPlaying(0.);
+    run(20);
+    ShowProject(2);
+    run(5);
+    fakeReaper.otherProjects[1].playState = 0;
+    run(2);
+    EXPECT_FALSE(session->isPlaying());
+    EXPECT_EQ(fakeReaper.playState, 0);
+}
+
+TEST_F(EngineTest, PlayingInTheNewTabTakesOver)
+{
+    followPlaying(0.);
+    run(20);
+    ShowProject(2);
+    run(5);
+    fakeReaper.playState = 1;
+    run(20);
+    EXPECT_TRUE(session->isPlaying());
+    fakeReaper.playState = 0;
+    run(2);
+    EXPECT_FALSE(session->isPlaying());
+}
+
 TEST_F(EngineTest, QuantizedLaunchWorksWithoutTracks)
 {
     fakeReaper.trackCount = 0;

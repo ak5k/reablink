@@ -62,8 +62,8 @@ public:
     // Main thread
     void setPuppet(bool enabled);
     bool tick(const TickInput& input, ableton::Link::SessionState* session); // true to commit the session
-    void release(); // stop controlling REAPER; its transport keeps running
-    void forgetProject();
+    void release();       // stop controlling REAPER; its transport keeps running
+    void forgetProject(); // another project is being loaded, perhaps into the current tab
 
 private:
     enum LaunchStage
@@ -75,6 +75,8 @@ private:
     };
 
     void update(const TickInput& input, ableton::Link::SessionState* session);
+    void updateProject();
+    void leaveProject();
     void updateTransport(const TickInput& input, ableton::Link::SessionState* session);
     void launch(const TickInput& input, ableton::Link::SessionState* session);
     void startTransport();
@@ -109,12 +111,16 @@ private:
     std::atomic<double> mTimelineOffset{0.};
 
     // Transport
+    ReaProject* mProject{nullptr}; // in the current tab
+    bool mProjectReplaced{false};
+    ReaProject* mBackgroundProject{nullptr}; // the previous tab, while it plays for the session
     bool mPlaying{false};
     bool mHostWasPlaying{false};
     bool mPlayPositionValid{false};
     double mStalePlayPosition{0.};
     LaunchStage mLaunchStage{LAUNCH_NONE};
     int mTargetRegion{0};
+    double mTargetStart{0.};
     int mPrerollRegion{0};
     double mPrerollStart{0.};
     double mPrerollQuantum{4.};
@@ -122,7 +128,6 @@ private:
     MediaItem* mPrerollItem{nullptr};
 
     // Tempo and time signature, as seen in the last tick
-    ReaProject* mProject{nullptr};
     bool mTempoKnown{false};
     bool mTempoPending{false};         // REAPER still has to adopt the session's tempo
     bool mTempoPendingAtTarget{false}; // the same for the launch's target
