@@ -54,6 +54,21 @@ static const PublishedFunction publishedFunctions[] = {
     {                       "StartStop",   "void",                          "",                                       ""},
 };
 
+// The audio callback runs under the realtime sanitizer in the rtsan build: no allocations, locks or waits.
+#if defined(__has_feature)
+#if __has_feature(realtime_sanitizer)
+#define REALTIME [[clang::nonblocking]]
+#endif
+#endif
+#ifndef REALTIME
+#define REALTIME
+#endif
+
+static void RunAudioHook(audio_hook_register_t* hook, bool isPost, int length) noexcept REALTIME
+{
+    hook->OnAudioBuffer(isPost, length, 48000., hook);
+}
+
 class ApiTest : public testing::Test
 {
 protected:
@@ -77,8 +92,9 @@ protected:
     void runBuffer(int length)
     {
         audio_hook_register_t* hook = fakeReaper.audioHook;
-        hook->OnAudioBuffer(false, length, 48000., hook);
-        hook->OnAudioBuffer(true, length, 48000., hook);
+        ASSERT_NE(hook, nullptr);
+        RunAudioHook(hook, false, length);
+        RunAudioHook(hook, true, length);
     }
 
     // Waits until the last buffer, one sample long, is old.
@@ -343,10 +359,7 @@ TEST_F(ApiTest, PlayWithoutPuppetNeverReachesReaper)
 TEST_F(ApiTest, BufferTimingStaysReadableAfterDisabling)
 {
     get<void(bool)>("SetEnabled")(true);
-    audio_hook_register_t* hook = fakeReaper.audioHook;
-    ASSERT_NE(hook, nullptr);
-    hook->OnAudioBuffer(false, 480, 48000., hook);
-    hook->OnAudioBuffer(true, 480, 48000., hook);
+    runBuffer(480);
     get<void(bool)>("SetEnabled")(false);
 
     int length = 0;
