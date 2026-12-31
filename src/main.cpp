@@ -114,10 +114,12 @@ extern "C"
             isInitialized = false;
             return 0;
         }
-        if (rec->caller_version != REAPER_PLUGIN_VERSION || !LoadApi(rec->GetFunc))
-            return 0;
-        reablink::Init();
-        isInitialized = true;
+        // Stays loaded but idle when it can't start: REAPER 7.86 crashes on quit after an entry point returned 0.
+        if (rec->caller_version == REAPER_PLUGIN_VERSION && LoadApi(rec->GetFunc))
+        {
+            reablink::Init();
+            isInitialized = true;
+        }
         return 1;
     }
 }
