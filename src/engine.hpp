@@ -106,7 +106,7 @@ private:
     void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session);
     void syncTempo(const TickInput& input, ableton::Link::SessionState* session);
     void syncPhase(const TickInput& input, ableton::Link::SessionState* session);
-    void leadPhase(double quarterNotes, const TickInput& input, ableton::Link::SessionState* session);
+    void leadPhase(double beats, const TickInput& input, ableton::Link::SessionState* session);
     void followPhase(const TickInput& input);
     double expectedPhaseOffset(std::chrono::microseconds now);
     bool isJump(double sample, std::chrono::microseconds now);

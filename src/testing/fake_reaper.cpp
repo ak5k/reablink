@@ -783,6 +783,8 @@ static void Advance(FakeProject* project, double seconds)
     if (seconds <= 0.) // no audio yet
         return;
     project->playPosition += seconds * project->playRate;
+    if (project->repeat && previous < project->loopEnd && project->playPosition >= project->loopEnd)
+        project->playPosition -= project->loopEnd - project->loopStart;
     project->sinceJump += seconds * project->playRate;
     bool isReported = project->reportDelay == 0.;
     project->nextBlockPosition = isReported ? project->playPosition : project->stalePosition + 0.01 * project->playRate;

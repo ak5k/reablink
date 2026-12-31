@@ -1153,6 +1153,92 @@ TEST_F(EngineTest, MasterMovesTheSessionInstead)
     EXPECT_NEAR(session->phaseAtTime(now, 4.), std::fmod(fakeReaper.playPosition * 2., 4.), 0.01);
 }
 
+// The measures after a 7/8 or a 3/4 one don't start on multiples of 4 quarter notes.
+TEST_F(EngineTest, LeadingBringsTheMeasureAfterAnOddOne)
+{
+    FakeMarker oddMeasures[] = {
+        {0., 120., 7, 8, false},
+        {0., 120., 3, 4, false}
+    };
+    for (const FakeMarker& oddMeasure : oddMeasures)
+    {
+        for (int peers = 0; peers < 2; peers++)
+        {
+            SCOPED_TRACE(oddMeasure.numerator * 10 + peers);
+            ResetFakeReaper();
+            double start = 0.5 * oddMeasure.numerator * 4. / oddMeasure.denominator;
+            fakeReaper.markers = {
+                oddMeasure,
+                {start, 120., 4, 4, false}
+            };
+            connect(peers);
+            Engine leader;
+            leader.setMaster(peers > 0); // a Puppet leads as well while it is alone
+            leader.setPuppet(true);
+            session->setIsPlaying(true, now);
+            fakeReaper.playState = 1;
+            fakeReaper.playPosition = start + 0.1;
+            for (int i = 0; i < 100; i++)
+            {
+                now += std::chrono::milliseconds(12);
+                AdvancePlayback(0.012);
+                TickInput input = {now, now, BUFFER, fakeReaper.nextBlockPosition, true, peers};
+                Tick(&leader, input, session.get());
+            }
+            double beat = (fakeReaper.playPosition - start) * 2.;
+            EXPECT_NEAR(session->phaseAtTime(now, 4.), std::fmod(beat, 4.), 1e-3);
+            EXPECT_NEAR(leader.timelineOffset(), 0., 1e-3); // otherwise it moves the session again and again
+        }
+    }
+}
+
+TEST_F(EngineTest, LeadingKeepsAQuantumOfTwoMeasures)
+{
+    engine.setMaster(true);
+    engine.setQuantum(8.);
+    followPlaying(0.1); // in the second measure
+    run(50);
+    EXPECT_NEAR(session->phaseAtTime(now, 8.), std::fmod(fakeReaper.playPosition * 2., 8.), 1e-3);
+}
+
+TEST_F(EngineTest, MasterSettlesInALoopOfOneAndAHalfBeats)
+{
+    fakeReaper.repeat = true;
+    fakeReaper.loopEnd = 0.75;
+    connect(1);
+    engine.setMaster(true);
+    session->setIsPlaying(true, now);
+    fakeReaper.playState = 1;
+    engine.setPuppet(true);
+    run(70); // once round the loop
+    ASSERT_LT(fakeReaper.playPosition, 0.2);
+    fakeReaper.playPosition += 0.01; // a drift
+    run(30);
+    EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+}
+
+TEST_F(EngineTest, SeekingOutOfAFractionalLoopBringsTheProjectsBeat)
+{
+    for (int peers = 0; peers < 2; peers++)
+    {
+        SCOPED_TRACE(peers);
+        ResetFakeReaper();
+        engine.setPuppet(false);
+        fakeReaper.repeat = true;
+        fakeReaper.loopEnd = 0.75;
+        connect(peers);
+        engine.setMaster(peers > 0);
+        session->setIsPlaying(true, now);
+        fakeReaper.playState = 1;
+        engine.setPuppet(true);
+        run(70);
+        fakeReaper.playPosition = 5.1;
+        run(50);
+        EXPECT_NEAR(session->phaseAtTime(now, 1.), std::fmod(fakeReaper.playPosition * 2., 1.), 1e-3);
+        EXPECT_NEAR(engine.timelineOffset(), 0., 1e-3);
+    }
+}
+
 TEST_F(EngineTest, MasterOverridesThePeersTempoWhileStopped)
 {
     connect(1);

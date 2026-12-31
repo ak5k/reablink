@@ -789,21 +789,25 @@ void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* sess
 
     double position = input.playPosition;
     int measure = 0;
+    int measureLength = 4;
     int denominator = 4;
-    double beat = TimeMap2_timeToBeats(nullptr, position, &measure, nullptr, nullptr, &denominator);
+    double beat = TimeMap2_timeToBeats(nullptr, position, &measure, &measureLength, nullptr, &denominator);
     double beatLength = 4. / denominator; // in quarter notes, as Link counts
     double sessionBeat = session->beatAtTime(input.hostTime, mQuantum);
 
+    bool isLeading = mMaster || input.numPeers == 0;
     double quarterNotes = TimeMap2_timeToQN(nullptr, position);
     bool jumped = mPositionKnown && std::fabs(quarterNotes - mPreviousPosition) > 0.5 && sessionBeat > 1.;
     mPreviousPosition = quarterNotes;
     mPositionKnown = true;
+    bool looped = false;
     if (jumped && GetSetRepeat(-1) == 1)
     {
         double loopStart = 0.;
         double loopEnd = 0.;
         GetSet_LoopTimeRange(false, true, &loopStart, &loopEnd, false);
-        if (position > loopStart && position < loopEnd)
+        looped = position > loopStart && position < loopEnd;
+        if (looped)
         {
             double startBeat = TimeMap2_timeToBeats(nullptr, loopStart, &measure, nullptr, nullptr, nullptr);
             double endBeat = TimeMap2_timeToBeats(nullptr, loopEnd, &measure, nullptr, nullptr, nullptr);
@@ -811,12 +815,18 @@ void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* sess
             mLandOffset = std::fmod(mLandOffset + startBeat, 1.);
         }
     }
-    else if (jumped)
+    if (jumped && !looped)
     {
         session->requestBeatAtTime(std::fmod(beat, 1.) * beatLength, input.hostTime, beatLength);
+        if (isLeading) // the session goes along, so the earlier loops no longer count
+        {
+            mJumpOffset = 0.;
+            mLandOffset = 0.;
+        }
     }
 
-    double hostPhase = std::fmod(beat - mLandOffset + mJumpOffset, 1.);
+    beat += mJumpOffset - mLandOffset;
+    double hostPhase = std::fmod(beat, 1.);
     double sessionPhase = session->phaseAtTime(input.hostTime, beatLength) / beatLength;
     double phaseOffset = hostPhase - sessionPhase;
     phaseOffset -= std::round(phaseOffset); // the shorter way round the beat
@@ -829,8 +839,13 @@ void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* sess
     if (mLaunchStage != LAUNCH_NONE)
         return;
 
-    if (mMaster || input.numPeers == 0)
-        leadPhase(quarterNotes, input, session);
+    if (isLeading)
+    {
+        // Like the project's quarter notes, but in phase with the measure: the one after a 7/8 measure starts
+        // at 3.5 quarter notes.
+        double phase = beat * beatLength;
+        leadPhase(quarterNotes + std::remainder(phase - quarterNotes, measureLength * beatLength), input, session);
+    }
     else if (GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0)
         followPhase(input);
 }
@@ -862,13 +877,13 @@ void Engine::restartMeasurement()
     mCorrecting = false;
 }
 
-void Engine::leadPhase(double quarterNotes, const TickInput& input, ableton::Link::SessionState* session)
+void Engine::leadPhase(double beats, const TickInput& input, ableton::Link::SessionState* session)
 {
     if (mCorrecting) // Master was turned on meanwhile
         restartMeasurement();
     if (mPhaseOffsets.count() < MIN_LEAD_SAMPLES || std::fabs(mTimelineOffset) <= PHASE_TOLERANCE)
         return;
-    session->forceBeatAtTime(quarterNotes, input.hostTime, mQuantum);
+    session->forceBeatAtTime(beats, input.hostTime, mQuantum);
     restartMeasurement();
 }
 
