@@ -829,6 +829,16 @@ TEST_F(EngineTest, OnlyRealChangesNeedACommit)
     EXPECT_TRUE(sessionChanged);
 }
 
+TEST_F(EngineTest, TempoIsReadOncePerTick)
+{
+    connect(1);
+    followSession();
+    run(5);
+    fakeReaper.tempoReadCount = 0;
+    run(10);
+    EXPECT_EQ(fakeReaper.tempoReadCount, 10);
+}
+
 TEST_F(EngineTest, TimelineIsRedrawnOnlyAfterATempoChange)
 {
     connect(1);

@@ -322,6 +322,7 @@ static bool FakeDeleteTempoTimeSigMarker(ReaProject* handle, int index)
 
 static void FakeTimeMap_GetTimeSigAtTime(ReaProject* handle, double time, int* numerator, int* denominator, double* bpm)
 {
+    fakeReaper.tempoReadCount++;
     FakeProject* project = GetProject(handle);
     std::vector<FakeMarker> segments = GetSegments(project);
     int index = FindSegment(segments, time);

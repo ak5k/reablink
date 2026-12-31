@@ -423,9 +423,11 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
     updateTransport(input, session);
     if (!isPositionValid(input))
         return;
+    double position = GetHostPosition(input);
+    ActiveTempo tempo = GetActiveTempo(nullptr, position);
     if (mLaunchStage == LAUNCH_NONE)
-        updateQuantum(GetActiveTempo(nullptr, GetHostPosition(input)));
-    syncTempo(input, session);
+        updateQuantum(tempo);
+    syncTempo(position, tempo, input, session);
     if (mPlaying)
         syncPhase(input, session);
 
@@ -740,10 +742,8 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
 // the session's. A Master overrides the peers' tempo with the tempo that it is heard at, its play rate
 // included; only a request made through ReaBlink changes it. While another tab plays for the session,
 // this one's tempo is not heard and stays out of it.
-void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* session)
+void Engine::syncTempo(double position, ActiveTempo host, const TickInput& input, ableton::Link::SessionState* session)
 {
-    double position = GetHostPosition(input);
-    ActiveTempo host = GetActiveTempo(nullptr, position);
     bool isInLaunch = mLaunchStage != LAUNCH_NONE;
     // When Master is turned off, its count-in goes on at the same speed until it lands.
     double rate = isInLaunch && !mMaster ? mMasterRate : masterRate();
@@ -763,15 +763,17 @@ void Engine::syncTempo(const TickInput& input, ableton::Link::SessionState* sess
     {
         mTempoPendingAtTarget = mTempoPendingAtTarget || (isInLaunch && mTempoPending);
         mTempoPending = mPlaying && IsInLastLoopBeat(position);
-        if (!mTempoPending)
-            mTempoMapChanged = SetActiveTempo(nullptr, position, session->tempo() / rate) || mTempoMapChanged;
+        if (!mTempoPending && SetActiveTempo(nullptr, position, session->tempo() / rate))
+        {
+            mTempoMapChanged = true;
+            host = GetActiveTempo(nullptr, position);
+        }
     }
     else if (!mBackgroundProject && (mMaster ? sessionChanged || hostChanged : hostChanged && !isInLaunch))
     {
         pushTempo(host.bpm * rate, input, session);
     }
 
-    host = GetActiveTempo(nullptr, position);
     mSessionTempo = session->tempo();
     mHostTempo = host.bpm;
     mMasterRate = rate;

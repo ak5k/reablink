@@ -81,6 +81,7 @@ struct FakeReaper : FakeProject
     int playCount = 0;
     int redrawCount = 0;
     int enumeratedCount = 0; // markers and regions looked at
+    int tempoReadCount = 0;
 
     std::map<std::string, void*> registered;
     int registerCount = 0;
