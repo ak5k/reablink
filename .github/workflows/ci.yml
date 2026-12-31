@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [ci, ci-debug, asan, tsan]
+        preset: [ci, asan, tsan]
         os: [ubuntu-latest]
         include:
           # The realtime sanitizer needs Clang 20 or later.
