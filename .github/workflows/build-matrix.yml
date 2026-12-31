@@ -122,6 +122,17 @@ jobs:
             exit 1
           fi
 
+      - name: Check that the plugin runs without the Visual C++ runtime
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          # Imported file names are plain text in a DLL, so this needs no Visual Studio tools.
+          dll_names="$(grep -aohE '[A-Za-z0-9_-]+\.dll' build/Release/reaper_*.dll)"
+          if grep -iE '^(MSVCP|VCRUNTIME|api-ms-win-crt-)' <<< "$dll_names"; then
+            echo "::error::The plugin imports the Visual C++ runtime, which many PCs don't have."
+            exit 1
+          fi
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
