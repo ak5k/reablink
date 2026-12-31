@@ -3,14 +3,20 @@ gfx.init("ReaBlink Monitor", 770, 32)
 header =
     "enabled | num peers | quantum | start stop sync | tempo   | beats(QN) | offset(ms) | metro\n"
 
-if not reaper.Blink_GetEnabled() then reaper.Blink_SetEnabled(true) end
+local was_enabled = reaper.Blink_GetEnabled()
+local was_start_stop_sync = reaper.Blink_GetStartStopSyncEnabled()
+local was_puppet = reaper.Blink_GetPuppet()
+local was_master = reaper.Blink_GetMaster()
 
+if not was_enabled then reaper.Blink_SetEnabled(true) end
 reaper.Blink_SetStartStopSyncEnabled(true)
 reaper.Blink_SetCaptureTransportCommands(true)
 
-playrate_state = reaper.GetToggleCommandState(40671)
-if playrate_state ~= 1 then reaper.Main_OnCommand(40671, 0) end
-reaper.Blink_SetPuppet(true)
+-- Preserve pitch when changing the play rate; each project has its own setting.
+local project = reaper.EnumProjects(-1)
+local was_preserving_pitch = reaper.GetToggleCommandState(40671) == 1
+if not was_preserving_pitch then reaper.Main_OnCommand(40671, 0) end
+if not was_puppet then reaper.Blink_SetPuppet(true) end
 
 local function main()
  
@@ -54,22 +60,20 @@ local function main()
             phaseStr = phaseStr .. "0"
         end
     end
-    if math.floor(quantum * bpmRate) == quantum * bpmRate then
-        str = string.format("%7s | ", enable)
-        str = str .. string.format("%9d | ", numPeers)
-        str = str .. string.format("%7d | ", quantum * bpmRate or 1)
-        str = str .. string.format("%3s ", startStop)
-        str = str .. string.format("%11s | ", isPlaying)
-        str = str .. string.format("%7.2f | ", reaper.Blink_GetTempo())
-        str = str .. string.format("%9.2f | ", beats)
-        str = str .. string.format("%10.1f | ", reaper.Blink_GetTimelineOffset()*1000)
-        str = str .. phaseStr .. "\n"
-    end
+    str = string.format("%7s | ", enable)
+    str = str .. string.format("%9d | ", numPeers)
+    str = str .. string.format("%7g | ", quantum * bpmRate)
+    str = str .. string.format("%3s ", startStop)
+    str = str .. string.format("%11s | ", isPlaying)
+    str = str .. string.format("%7.2f | ", reaper.Blink_GetTempo())
+    str = str .. string.format("%9.2f | ", beats)
+    str = str .. string.format("%10.1f | ", reaper.Blink_GetTimelineOffset()*1000)
+    str = str .. phaseStr .. "\n"
 
     gfx.x, gfx.y = 0, 0
     gfx.drawstr(header .. str)
     gfx.update()
-    reaper.defer(main)
+    if gfx.getchar() >= 0 then reaper.defer(main) end -- until the window is closed
 end
 
 is_new_value, filename, sectionID, cmdID, mode, resolution, val =
@@ -79,15 +83,21 @@ reaper.RefreshToolbar2(sectionID, cmdID)
 
 main()
 
+-- Leaves on what was on before. Nothing tells whether the commands were captured.
 local function shutdown()
-    reaper.Blink_SetStartStopSyncEnabled(false)
-    reaper.Blink_SetMaster(false)
-    reaper.Blink_SetPuppet(false)
+    if not was_start_stop_sync then reaper.Blink_SetStartStopSyncEnabled(false) end
+    if not was_master then reaper.Blink_SetMaster(false) end
+    if not was_puppet then reaper.Blink_SetPuppet(false) end
     reaper.Blink_SetCaptureTransportCommands(false)
-    reaper.Blink_SetEnabled(false)
+    if not was_enabled then reaper.Blink_SetEnabled(false) end
     reaper.SetToggleCommandState(sectionID, cmdID, 0)
     reaper.RefreshToolbar2(sectionID, cmdID)
-    if playrate_state == 0 then reaper.Main_OnCommand(40671, 0) end
+    if not was_preserving_pitch and reaper.ValidatePtr(project, "ReaProject*") then
+        local current = reaper.EnumProjects(-1)
+        reaper.SelectProjectInstance(project)
+        if reaper.GetToggleCommandState(40671) == 1 then reaper.Main_OnCommand(40671, 0) end
+        reaper.SelectProjectInstance(current)
+    end
 end
 
 reaper.atexit(shutdown)
