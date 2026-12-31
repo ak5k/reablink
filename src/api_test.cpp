@@ -137,11 +137,11 @@ TEST_F(ApiTest, PublishedFunctionsAreUnchanged)
 TEST_F(ApiTest, VersionDoesNotDependOnTheDecimalSeparator)
 {
     double version = get<double()>("GetVersion")();
+    EXPECT_GT(version, 0.) << "The build found no version tag.";
     if (!setlocale(LC_NUMERIC, "fi-FI") && !setlocale(LC_NUMERIC, "fi_FI.UTF-8"))
         GTEST_SKIP() << "This system has no locale with a decimal comma.";
     double versionWithComma = get<double()>("GetVersion")();
     setlocale(LC_NUMERIC, "C");
-    EXPECT_GT(version, 0.);
     EXPECT_EQ(versionWithComma, version);
 }
 

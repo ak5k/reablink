@@ -10,7 +10,10 @@ execute_process(
 if(GIT_VERSION_TAG MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
     set(GIT_VERSION ${CMAKE_MATCH_1})
 else()
-    # A shallow clone or a source archive has no tags.
+    message(
+        WARNING
+        "No version tag found, as in a shallow clone or a source archive: building version 0.0.0"
+    )
     set(GIT_VERSION 0.0.0)
 endif()
 
