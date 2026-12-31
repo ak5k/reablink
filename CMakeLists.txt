@@ -136,6 +136,11 @@ if(BUILD_TESTING)
         "src/testing/*.cpp"
     )
     target_sources(${PROJECT_NAME}_tests PRIVATE ${TEST_SOURCES})
+    # Link-time optimization would call the real SetTimer instead of the fake one.
+    set_source_files_properties(
+        src/testing/fake_reaper.cpp
+        PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/GL->"
+    )
     target_link_libraries(
         ${PROJECT_NAME}_tests
         PRIVATE ${PROJECT_NAME}_lib GTest::gtest_main
