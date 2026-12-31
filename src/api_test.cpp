@@ -190,6 +190,48 @@ TEST_F(ApiTest, TickInsideATickIsSkipped)
     EXPECT_EQ(tickCount, 2);
 }
 
+// REAPER tells control surfaces about a start before OnPlayButton returns, and they can call us.
+static void PlayAndDisable()
+{
+    fakeReaper.playState = 1;
+    ((void (*)(bool))fakeReaper.registered["API_Blink_SetEnabled"])(false);
+}
+
+static void PlayAndTurnPuppetOff()
+{
+    fakeReaper.playState = 1;
+    ((void (*)(bool, bool*))fakeReaper.registered["API_Blink_SetPuppet"])(false, nullptr);
+}
+
+TEST_F(ApiTest, DisablingInsideATickWaitsForItsEnd)
+{
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void(bool)>("SetEnabled")(true);
+    get<void()>("StartStop")();
+    OnPlayButton = PlayAndDisable;
+    RunTimer();
+    EXPECT_FALSE(get<bool()>("GetEnabled")());
+    EXPECT_FALSE(get<bool()>("GetPlaying")()); // the tick's session state must not come after the stop
+    EXPECT_EQ(fakeReaper.timerCount, 0);
+    EXPECT_EQ(fakeReaper.playState, 1); // REAPER's transport keeps running
+}
+
+TEST_F(ApiTest, TurningPuppetOffInsideATickWaitsForItsEnd)
+{
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void(bool)>("SetEnabled")(true);
+    get<void()>("StartStop")();
+    OnPlayButton = PlayAndTurnPuppetOff;
+    RunTimer();
+    EXPECT_FALSE(get<bool()>("GetPuppet")());
+
+    get<void(bool, double)>("SetPlaying")(false, get<double()>("GetClockNow")());
+    RunTimer();
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    RunTimer();
+    EXPECT_TRUE(get<bool()>("GetPlaying")()); // REAPER still plays, which a new Puppet notices
+}
+
 TEST_F(ApiTest, TickSchedulesForTheNextBuffer)
 {
     get<void(bool)>("SetEnabled")(true);

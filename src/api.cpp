@@ -69,6 +69,8 @@ static std::atomic<LinkSession*> linkSession{nullptr}; // the owned one, or null
 
 static bool isRunning{false};
 static bool isTicking{false};
+static bool isDisablePending{false};   // until the end of a tick
+static bool isPuppetOffPending{false}; // the same
 static bool isCapturingCommands{false};
 static std::atomic<bool> isStartStopSyncEnabled{false}; // applies to Link only while it is enabled
 static UINT_PTR timerId{0};
@@ -107,6 +109,8 @@ static bool IsQuantum(double quantum)
 {
     return quantum >= MIN_QUANTUM && quantum <= MAX_QUANTUM;
 }
+
+static void ApplyPendingChanges();
 
 static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
 {
@@ -150,6 +154,7 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     if (session->engine.tick(input, &state)) // committing allocates and wakes Link's thread
         session->link.commitAppSessionState(state);
     isTicking = false;
+    ApplyPendingChanges();
 }
 
 static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook_register_t* hook)
@@ -273,6 +278,9 @@ static void StopLocalSession(LinkSession* session)
  */
 void SetEnabled(bool enable)
 {
+    isDisablePending = isTicking && !enable;
+    if (isDisablePending)
+        return;
     if (enable == isRunning)
         return;
 
@@ -753,8 +761,20 @@ const char* defstring_GetMaster =
 void SetPuppet(bool enable, bool* localTempoPushEnabled = nullptr)
 {
     LinkSession* session = RequireLinkSession();
-    session->engine.setPuppet(enable);
     session->engine.setLocalTempoPush(localTempoPushEnabled ? *localTempoPushEnabled : true);
+    isPuppetOffPending = isTicking && !enable;
+    if (!isPuppetOffPending)
+        session->engine.setPuppet(enable);
+}
+
+// A REAPER call in a tick can run a script or a control surface that turns ReaBlink off.
+static void ApplyPendingChanges()
+{
+    if (isPuppetOffPending)
+        ownedLinkSession->engine.setPuppet(false);
+    isPuppetOffPending = false;
+    if (isDisablePending)
+        SetEnabled(false);
 }
 
 const char* defstring_SetPuppet =
