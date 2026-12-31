@@ -85,6 +85,12 @@ struct FakeReaper : FakeProject
 
     std::map<std::string, void*> registered;
     int registerCount = 0;
+    bool registerFails = false;
+    std::string console;
+    std::string resourcePath = "does_not_exist";
+    std::string existingFile;
+    std::vector<std::string> scripts;            // in the action list
+    std::map<std::string, std::string> extState; // by key
     int audioHookCount = 0;
     bool audioHookFails = false;
     bool isAudioRunning = true;

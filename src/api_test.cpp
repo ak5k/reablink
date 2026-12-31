@@ -145,6 +145,44 @@ TEST_F(ApiTest, VersionDoesNotDependOnTheDecimalSeparator)
     EXPECT_EQ(versionWithComma, version);
 }
 
+// The path is UTF-8, which the C library on Windows does not expect.
+TEST_F(ApiTest, MonitorScriptIsAddedOnceFromAnyPath)
+{
+    reablink::Shutdown();
+#ifdef __APPLE__
+    std::string path = "/Library/Application Support/REAPER";
+#else
+    std::string path = "C:/Users/J\xC3\xB6rg/REAPER";
+#endif
+    fakeReaper.resourcePath = path;
+    fakeReaper.existingFile = path + "/UserPlugins/ReaBlink_Monitor_init.lua";
+    reablink::Init();
+    ASSERT_EQ(fakeReaper.scripts.size(), 1u);
+    EXPECT_EQ(fakeReaper.scripts[0], fakeReaper.existingFile);
+    reablink::Shutdown();
+    reablink::Init();
+    EXPECT_EQ(fakeReaper.scripts.size(), 1u);
+}
+
+TEST_F(ApiTest, FailedRegistrationsAreReported)
+{
+    EXPECT_EQ(fakeReaper.console, "");
+    reablink::Shutdown();
+    fakeReaper.registerFails = true;
+    reablink::Init();
+    EXPECT_NE(fakeReaper.console.find("Blink_GetTempo"), std::string::npos);
+    EXPECT_NE(fakeReaper.console.find("projectconfig"), std::string::npos);
+}
+
+TEST_F(ApiTest, CapturingCanBeTriedAgain)
+{
+    fakeReaper.registerFails = true;
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    fakeReaper.registerFails = false;
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    EXPECT_NE(fakeReaper.registered["hookcommand"], nullptr);
+}
+
 TEST_F(ApiTest, ShutdownUnregistersEverything)
 {
     get<void(bool)>("SetCaptureTransportCommands")(true);

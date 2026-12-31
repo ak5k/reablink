@@ -624,6 +624,8 @@ static void FakeUpdateTimeline()
 static int Fakeplugin_register(const char* name, void* pointer)
 {
     fakeReaper.registerCount++;
+    if (fakeReaper.registerFails)
+        return 0;
     if (name[0] == '-')
         fakeReaper.registered.erase(name + 1);
     else
@@ -645,23 +647,35 @@ static int FakeAudio_RegHardwareHook(bool isAdd, audio_hook_register_t* hook)
     return 1;
 }
 
-static const char* FakeGetExtState(const char*, const char*)
+static const char* FakeGetExtState(const char*, const char* key)
 {
-    return "";
+    return fakeReaper.extState[key].c_str();
 }
 
-static void FakeSetExtState(const char*, const char*, const char*, bool)
+static void FakeSetExtState(const char*, const char* key, const char* value, bool)
 {
+    fakeReaper.extState[key] = value;
 }
 
 static const char* FakeGetResourcePath()
 {
-    return "does_not_exist";
+    return fakeReaper.resourcePath.c_str();
 }
 
-static int FakeAddRemoveReaScript(bool, int, const char*, bool)
+static bool Fakefile_exists(const char* path)
 {
-    return 0;
+    return fakeReaper.existingFile == path;
+}
+
+static int FakeAddRemoveReaScript(bool, int, const char* path, bool)
+{
+    fakeReaper.scripts.push_back(path);
+    return (int)fakeReaper.scripts.size();
+}
+
+static void FakeShowConsoleMsg(const char* message)
+{
+    fakeReaper.console += message;
 }
 
 static UINT_PTR WINAPI FakeSetTimer(HWND, UINT_PTR, UINT, TIMERPROC callback)
@@ -757,6 +771,7 @@ void ResetFakeReaper()
     FAKE(SetEditCurPos2);
     FAKE(SetExtState);
     FAKE(SetTempoTimeSigMarker);
+    FAKE(ShowConsoleMsg);
     FAKE(TakeIsMIDI);
     FAKE(TimeMap2_beatsToTime);
     FAKE(TimeMap2_timeToBeats);
@@ -764,6 +779,7 @@ void ResetFakeReaper()
     FAKE(TimeMap_GetTimeSigAtTime);
     FAKE(UpdateTimeline);
     FAKE(ValidatePtr2);
+    FAKE(file_exists);
     FAKE(plugin_register);
 #ifndef _WIN32
     FAKE(SetTimer);

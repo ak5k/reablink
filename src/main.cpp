@@ -73,6 +73,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(SetEditCurPos2),
         REQUIRED_API(SetExtState),
         REQUIRED_API(SetTempoTimeSigMarker),
+        REQUIRED_API(ShowConsoleMsg),
         REQUIRED_API(TakeIsMIDI),
         REQUIRED_API(TimeMap2_beatsToTime),
         REQUIRED_API(TimeMap2_timeToBeats),
@@ -80,6 +81,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(TimeMap_GetTimeSigAtTime),
         REQUIRED_API(UpdateTimeline),
         REQUIRED_API(ValidatePtr2),
+        REQUIRED_API(file_exists),
         REQUIRED_API(plugin_register),
     };
 
@@ -117,7 +119,7 @@ extern "C"
             isInitialized = false;
             return 0;
         }
-        if (!LoadApi(rec->GetFunc))
+        if (rec->caller_version != REAPER_PLUGIN_VERSION || !LoadApi(rec->GetFunc))
             return 0;
         reablink::Init();
         isInitialized = true;

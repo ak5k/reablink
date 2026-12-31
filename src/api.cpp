@@ -11,7 +11,6 @@
 #include <cmath>
 #include <memory>
 #include <reaper_plugin_functions.h>
-#include <stdio.h>
 #include <string>
 
 #define TICK_INTERVAL       12   // ms
@@ -883,8 +882,9 @@ void SetCaptureTransportCommands(bool enable)
 {
     if (enable == isCapturingCommands)
         return;
+    if (plugin_register(enable ? "hookcommand" : "-hookcommand", (void*)OnCommand) == 0 && enable)
+        return;
     isCapturingCommands = enable;
-    plugin_register(enable ? "hookcommand" : "-hookcommand", (void*)OnCommand);
 }
 
 const char* defstring_SetCaptureTransportCommands =
@@ -963,14 +963,20 @@ static const ApiFunction apiFunctions[] = {
     API_FUNCTION(SetCaptureTransportCommands),
 };
 
+static void Register(const char* name, void* pointer)
+{
+    if (plugin_register(name, pointer) == 0 && name[0] != '-')
+        ShowConsoleMsg((std::string("ReaBlink could not register ") + name + "\n").c_str());
+}
+
 static void RegisterApi(bool isRegistering)
 {
     int skip = isRegistering ? 1 : 0;
     for (const ApiFunction& api : apiFunctions)
     {
-        plugin_register(api.functionName + skip, api.function);
-        plugin_register(api.definitionName + skip, api.definition);
-        plugin_register(api.varargName + skip, api.vararg);
+        Register(api.functionName + skip, api.function);
+        Register(api.definitionName + skip, api.definition);
+        Register(api.varargName + skip, api.vararg);
     }
 }
 
@@ -986,18 +992,14 @@ static void AddMonitorScript()
     std::string path = GetResourcePath();
 #endif
     path += "/UserPlugins/ReaBlink_Monitor_init.lua";
-    FILE* file = fopen(path.c_str(), "r");
-    if (!file)
-        return;
-    fclose(file);
-    if (AddRemoveReaScript(true, 0, path.c_str(), true) != 0)
+    if (file_exists(path.c_str()) && AddRemoveReaScript(true, 0, path.c_str(), true) != 0)
         SetExtState("ak5k", "reablink_init", "1", true);
 }
 
 void Init()
 {
     RegisterApi(true);
-    plugin_register("projectconfig", &projectExtension);
+    Register("projectconfig", &projectExtension);
     AddMonitorScript();
 }
 
