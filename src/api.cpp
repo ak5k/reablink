@@ -820,7 +820,8 @@ static bool OnCommand(int command, int flag)
         return true;
     case COMMAND_STOP:
         session->engine.requestStop();
-        return true;
+        // The session has no pause, so its stop does not reach a paused REAPER.
+        return !GetPuppet() || (GetPlayState() & 2) == 0;
     case COMMAND_TEMPO_UP_1_BPM:
         tempo += 1.;
         break;

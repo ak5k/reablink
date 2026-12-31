@@ -416,6 +416,21 @@ TEST_F(ApiTest, TempoCommandsOfAnActionAddUp)
     EXPECT_NEAR(get<double()>("GetTempo")(), 30., 1e-3);
 }
 
+// The session has no pause, so a paused REAPER is already stopped for it.
+TEST_F(ApiTest, StopReachesAPausedReaper)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetEnabled")(true);
+    fakeReaper.playState = 2;
+    EXPECT_TRUE(runCommand(1016)); // without Puppet, REAPER is left alone
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    EXPECT_FALSE(runCommand(1016));
+    fakeReaper.playState = 6; // a paused recording
+    EXPECT_FALSE(runCommand(1016));
+    fakeReaper.playState = 1;
+    EXPECT_TRUE(runCommand(1016));
+}
+
 // For example, while another program uses the audio device
 static void IgnorePlay()
 {
