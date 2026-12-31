@@ -7,7 +7,6 @@
 
 #include <WDL/wdltypes.h>
 #include <ableton/Link.hpp>
-#include <atomic>
 #include <cmath>
 #include <memory>
 #include <reaper_plugin_functions.h>
@@ -60,18 +59,16 @@ public:
     Engine engine;
 };
 
-// The first setter that needs the session creates it, so an unused ReaBlink starts no threads. Setters
-// belong to the main thread. Getters work on any thread and return defaults while there is no session;
-// only GetTempo then needs the main thread.
-static std::unique_ptr<LinkSession> ownedLinkSession;
-static std::atomic<LinkSession*> linkSession{nullptr}; // the owned one, or null
+// Everything here runs on REAPER's main thread, except OnAudioBuffer(). The first setter that needs the session creates
+// it, so an unused ReaBlink starts no threads. Getters return defaults while there is none.
+static std::unique_ptr<LinkSession> linkSession;
 
 static bool isRunning{false};
 static bool isTicking{false};
 static bool isDisablePending{false};   // until the end of a tick
 static bool isPuppetOffPending{false}; // the same
 static bool isCapturingCommands{false};
-static std::atomic<bool> isStartStopSyncEnabled{false}; // applies to Link only while it is enabled
+static bool isStartStopSyncEnabled{false}; // applies to Link only while it is enabled
 static UINT_PTR timerId{0};
 
 static BufferTimingFeed bufferTimingFeed; // written by the audio thread
@@ -80,12 +77,9 @@ static const ableton::Link::Clock linkClock;
 
 static LinkSession* RequireLinkSession()
 {
-    if (!ownedLinkSession)
-    {
-        ownedLinkSession = std::make_unique<LinkSession>();
-        linkSession = ownedLinkSession.get();
-    }
-    return ownedLinkSession.get();
+    if (!linkSession)
+        linkSession = std::make_unique<LinkSession>();
+    return linkSession.get();
 }
 
 static std::chrono::microseconds DoubleToMicros(double time)
@@ -128,7 +122,7 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     double playPosition = GetPlayPosition2();
     bool isPlayPositionCurrent = wasFinished && bufferTimingFeed.isLatestFinished(buffer);
 
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     std::chrono::microseconds now = linkClock.micros();
     double bufferTime = timing.sampleRate > 0. ? timing.length / timing.sampleRate : 0.;
     double nextBufferTime = timing.startTime + bufferTime;
@@ -205,7 +199,7 @@ static void SaveExtensionConfig(ProjectStateContext* context, bool isUndo, proje
 static void BeginLoadProjectState(bool isUndo, project_config_extension_t* extension)
 {
     (void)extension;
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     if (!isUndo && session)
         session->engine.forgetProject();
 }
@@ -214,12 +208,11 @@ static project_config_extension_t
     projectExtension{ProcessExtensionLine, SaveExtensionConfig, BeginLoadProjectState, nullptr};
 
 /*! @brief Get timeline offset.
- *  Thread-safe: yes
  *  Realtime-safe: yes
  */
 double GetTimelineOffset()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session ? session->engine.timelineOffset() : 0.;
 }
 
@@ -229,7 +222,6 @@ const char* defstring_GetTimelineOffset =
     "REAPER timeline and Link session timeline.";
 
 /*! @brief Get audio buffer timing information.
- *  Thread-safe: yes
  *  Realtime-safe: yes
  */
 void GetAudioBufferTimingInfo(int* lenOut, double* srateOut, double* timeOut)
@@ -248,12 +240,11 @@ const char* defstring_GetAudioBufferTimingInfo =
     "time' in seconds.";
 
 /*! @brief Is Link currently enabled?
- *  Thread-safe: yes
  *  Realtime-safe: yes
  */
 bool GetEnabled()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session && session->link.isEnabled();
 }
 
@@ -271,7 +262,6 @@ static void StopLocalSession(LinkSession* session)
 }
 
 /*! @brief Enable/disable Link.
- *  Thread-safe: no, main thread only: the timer belongs to the calling thread
  *  Realtime-safe: no
  *  Link stays disabled when REAPER refuses the timer or the audio hook.
  */
@@ -317,7 +307,6 @@ const char* defstring_SetEnabled =
     "hook or the timer, see Blink_GetEnabled.";
 
 /*! @brief: Is start/stop synchronization enabled?
- *  Thread-safe: yes
  *  Realtime-safe: yes
  */
 bool GetStartStopSyncEnabled()
@@ -330,14 +319,13 @@ const char* defstring_GetStartStopSyncEnabled =
     "Is start/stop synchronization enabled?";
 
 /*! @brief: Enable start/stop synchronization.
- *  Thread-safe: no, main thread only
  *  Realtime-safe: no
  */
 void SetStartStopSyncEnabled(bool enable)
 {
     isStartStopSyncEnabled = enable;
     if (isRunning)
-        linkSession.load()->link.enableStartStopSync(enable);
+        linkSession->link.enableStartStopSync(enable);
 }
 
 const char* defstring_SetStartStopSyncEnabled =
@@ -346,12 +334,11 @@ const char* defstring_SetStartStopSyncEnabled =
 
 /*! @brief How many peers are currently connected
  * in a Link session?
- *  Thread-safe: yes
  *  Realtime-safe: yes
  */
 int GetNumPeers()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session ? (int)session->link.numPeers() : 0;
 }
 
@@ -361,7 +348,6 @@ const char* defstring_GetNumPeers =
     "Link session?";
 
 /*! @brief The clock used by Link.
- *  Thread-safe: yes
  *  Realtime-safe: yes
  *
  *  @discussion The Clock type is a
@@ -390,7 +376,7 @@ const char* defstring_GetClockNow =
  */
 double GetTempo()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session ? session->link.captureAppSessionState().tempo() : Master_GetTempo();
 }
 
@@ -443,7 +429,7 @@ const char* defstring_SetTempo =
  */
 double GetBeatAtTime(double time, double quantum)
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     if (!session || !IsPosition(time) || !IsQuantum(quantum))
         return 0.;
     return session->link.captureAppSessionState().beatAtTime(DoubleToMicros(time), quantum);
@@ -467,7 +453,7 @@ const char* defstring_GetBeatAtTime =
  */
 double GetPhaseAtTime(double time, double quantum)
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     if (!session || !IsPosition(time) || !IsQuantum(quantum))
         return 0.;
     return session->link.captureAppSessionState().phaseAtTime(DoubleToMicros(time), quantum);
@@ -487,7 +473,7 @@ const char* defstring_GetPhaseAtTime =
  */
 double GetTimeAtBeat(double beat, double quantum)
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     if (!session || !IsPosition(beat) || !IsQuantum(quantum))
         return 0.;
     return MicrosToDouble(session->link.captureAppSessionState().timeAtBeat(beat, quantum));
@@ -608,7 +594,7 @@ const char* defstring_SetPlaying =
 /*! @brief: Is transport playing? */
 bool GetPlaying()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session && session->link.captureAppSessionState().isPlaying();
 }
 
@@ -620,7 +606,7 @@ const char* defstring_GetPlaying =
  * start/stop occurs */
 double GetTimeForPlaying()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session ? MicrosToDouble(session->link.captureAppSessionState().timeForIsPlaying()) : 0.;
 }
 
@@ -679,7 +665,7 @@ const char* defstring_SetPlayingAndBeatAtTimeRequest =
 
 void StartStop()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     if (!session) // enabling would drop the request anyway
         return;
     TransportRequest request = session->engine.transportRequest();
@@ -711,7 +697,7 @@ const char* defstring_SetQuantum =
 
 double GetQuantum()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session ? session->engine.quantum() : 4.;
 }
 
@@ -749,7 +735,7 @@ const char* defstring_SetMaster =
 
 bool GetMaster()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session && session->engine.isMaster();
 }
 
@@ -770,7 +756,7 @@ void SetPuppet(bool enable, bool* localTempoPushEnabled = nullptr)
 static void ApplyPendingChanges()
 {
     if (isPuppetOffPending)
-        ownedLinkSession->engine.setPuppet(false);
+        linkSession->engine.setPuppet(false);
     isPuppetOffPending = false;
     if (isDisablePending)
         SetEnabled(false);
@@ -792,7 +778,7 @@ const char* defstring_SetPuppet =
 
 bool GetPuppet()
 {
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     return session && session->engine.isPuppet();
 }
 
@@ -807,7 +793,7 @@ static bool OnCommand(int command, int flag)
     if (!GetEnabled())
         return false;
 
-    LinkSession* session = linkSession;
+    LinkSession* session = linkSession.get();
     double tempo = 0.;
     if (command >= COMMAND_TEMPO_UP_1_BPM && command <= COMMAND_TEMPO_DOWN_TENTH_BPM)
     {
@@ -996,7 +982,6 @@ void Shutdown()
     isStartStopSyncEnabled = false;
     plugin_register("-projectconfig", &projectExtension);
     RegisterApi(false);
-    linkSession = nullptr;
-    ownedLinkSession.reset();
+    linkSession.reset();
 }
 } // namespace reablink

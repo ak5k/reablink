@@ -3,7 +3,6 @@
 #include "trimmed_average.hpp"
 
 #include <ableton/Link.hpp>
-#include <atomic>
 #include <chrono>
 
 class MediaItem;
@@ -44,10 +43,10 @@ enum TransportRequest
     REQUEST_STOP_THEN_START, // stops in the next tick and starts in the one after it
 };
 
-// Keeps REAPER and a Link session in step. The tick is realtime critical although it runs on the main
-// thread: no allocations, locks or waits, no work that grows with the project except when a launch
-// is prepared or cut short, no tab changes except to restore the play rate of a tab that the user left,
-// and nothing slow between reading the time and starting the transport.
+// Keeps REAPER and a Link session in step. Main thread only. The tick is realtime critical all the same: no
+// allocations, locks or waits, no work that grows with the project except when a launch is prepared or cut short, no
+// tab changes except to restore the play rate of a tab that the user left, and nothing slow between reading the time
+// and starting the transport.
 //
 // Puppet follows the session, Master leads its tempo and beat.
 class Engine
@@ -55,7 +54,6 @@ class Engine
 public:
     Engine();
 
-    // Any thread
     void setMaster(bool enabled);
     bool isMaster() const;
     bool isPuppet() const;
@@ -65,8 +63,6 @@ public:
     void setLaunchOffset(double seconds);
     double timelineOffset() const;
     void followSessionTempo(); // the session tempo was set on purpose, so a Puppet or Master adopts it
-
-    // Main thread
     void requestStart();
     void requestStop();
     TransportRequest transportRequest() const;
@@ -114,16 +110,16 @@ private:
     void setPlayRate(double rate);
     double masterRate() const;
 
-    std::atomic<bool> mMaster{false};
-    std::atomic<bool> mPuppet{false};
-    std::atomic<bool> mLocalTempoPush{true};
+    bool mMaster{false};
+    bool mPuppet{false};
+    bool mLocalTempoPush{true};
     TransportRequest mTransportRequest{REQUEST_NONE};
-    std::atomic<bool> mFollowSessionTempo{false};
+    bool mFollowSessionTempo{false};
     double mRequestedTempo{0.};
-    std::atomic<double> mQuantum{4.};
-    std::atomic<bool> mQuantumSet{false}; // by a script, so the first tick keeps it
-    std::atomic<double> mLaunchOffset{0.};
-    std::atomic<double> mTimelineOffset{0.};
+    double mQuantum{4.};
+    bool mQuantumSet{false}; // by a script, so the first tick keeps it
+    double mLaunchOffset{0.};
+    double mTimelineOffset{0.};
 
     // Transport
     ReaProject* mProject{nullptr}; // in the current tab

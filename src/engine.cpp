@@ -419,7 +419,9 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
         return;
     }
 
-    if (mFollowSessionTempo.exchange(false) || requestedTempo > 0.)
+    bool followsSession = mFollowSessionTempo || requestedTempo > 0.;
+    mFollowSessionTempo = false;
+    if (followsSession)
         mTempoPending = true;
     updateTransport(input, session);
     if (!isPositionValid(input))
