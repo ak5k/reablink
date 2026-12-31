@@ -9,6 +9,7 @@ REAPER plug-in extension providing ReaScript bindings for an [Ableton Link](http
   - recording begins at once instead of at the next quantum, and so does playback that REAPER starts by itself, without captured transport commands (STARTSTOPSTATE-2)
   - REAPER limits its tempo to 960 BPM, while Link allows 999 (TEMPO-4)
 - **Master** also makes the session follow REAPER's tempo and beat, and overrides tempo changes made by others. That is deliberately not Link compliant, so use at most one Master in a session.
+  - After a time signature change in the project, the beats stay together, but the first beat of the bar can be whole beats off in the session. Master does not correct that, because the first beat would then jump for everyone else.
 
 REAPER renders its own audio, and an extension can only start its transport and nudge its play rate. Sync is therefore close, but neither sample accurate nor guaranteed to the millisecond.
 
