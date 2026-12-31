@@ -27,6 +27,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # The test of the version number needs the tags.
+          fetch-depth: 0
 
       - name: Cache CMake deps
         uses: actions/cache@v6
