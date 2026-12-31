@@ -675,7 +675,9 @@ void StartStop()
     LinkSession* session = linkSession;
     if (!session) // enabling would drop the request anyway
         return;
-    if (GetPlaying())
+    TransportRequest request = session->engine.transportRequest();
+    bool isPlaying = request == REQUEST_NONE ? GetPlaying() : request != REQUEST_STOP;
+    if (isPlaying)
         session->engine.requestStop();
     else
         session->engine.requestStart();
@@ -791,6 +793,11 @@ static bool OnCommand(int command, int flag)
     switch (command)
     {
     case COMMAND_PLAY:
+        if (session->engine.transportRequest() != REQUEST_NONE) // such as "Stop" just before in a custom action
+        {
+            session->engine.requestStart();
+            return true;
+        }
         if (session->engine.isLaunching()) // REAPER would leave the count-in
             return true;
         // With Puppet, a playing REAPER restarts from the edit cursor. One that is stopped although

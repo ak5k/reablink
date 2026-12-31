@@ -297,12 +297,18 @@ double Engine::timelineOffset() const
 
 void Engine::requestStart()
 {
-    mStartRequested = true;
+    bool isAfterStop = mTransportRequest == REQUEST_STOP || mTransportRequest == REQUEST_STOP_THEN_START;
+    mTransportRequest = isAfterStop ? REQUEST_STOP_THEN_START : REQUEST_START;
 }
 
 void Engine::requestStop()
 {
-    mStopRequested = true;
+    mTransportRequest = REQUEST_STOP;
+}
+
+TransportRequest Engine::transportRequest() const
+{
+    return mTransportRequest;
 }
 
 void Engine::requestTempo(double bpm)
@@ -337,8 +343,7 @@ void Engine::release()
     mHostWasPlaying = false;
     mTempoKnown = false;
     mTempoPending = false;
-    mStartRequested = false;
-    mStopRequested = false;
+    mTransportRequest = REQUEST_NONE;
     mFollowSessionTempo = false;
     mRequestedTempo = 0.;
 }
@@ -394,10 +399,9 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
 {
     updateProject();
 
-    if (mStartRequested.exchange(false))
-        session->setIsPlaying(true, input.hostTime);
-    if (mStopRequested.exchange(false))
-        session->setIsPlaying(false, input.hostTime);
+    if (mTransportRequest != REQUEST_NONE)
+        session->setIsPlaying(mTransportRequest == REQUEST_START, input.hostTime);
+    mTransportRequest = mTransportRequest == REQUEST_STOP_THEN_START ? REQUEST_START : REQUEST_NONE;
     double requestedTempo = mRequestedTempo.exchange(0.);
     if (requestedTempo > 0.)
         session->setTempo(requestedTempo, input.hostTime);

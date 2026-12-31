@@ -356,6 +356,49 @@ TEST_F(ApiTest, PlayWhilePlayingIsLeftToReaper)
     EXPECT_FALSE(runCommand(1007)); // REAPER restarts from the edit cursor
 }
 
+// The steps of a custom action all run before the next tick.
+TEST_F(ApiTest, StopAndPlayInOneActionPlaysFromTheCursor)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool, bool*)>("SetPuppet")(true, nullptr);
+    get<void(bool)>("SetEnabled")(true);
+    for (int playCount = 1; playCount <= 2; playCount++) // first while stopped, then while playing
+    {
+        SCOPED_TRACE(playCount);
+        EXPECT_TRUE(runCommand(1016)); // stop
+        fakeReaper.cursor = playCount;
+        EXPECT_TRUE(runCommand(1007)); // play
+        RunTimer();
+        RunTimer();
+        EXPECT_TRUE(get<bool()>("GetPlaying")());
+        EXPECT_EQ(fakeReaper.playState, 1);
+        EXPECT_EQ(fakeReaper.playCount, playCount);
+        EXPECT_EQ(fakeReaper.playPosition, playCount);
+    }
+    EXPECT_EQ(fakeReaper.stopCount, 1);
+}
+
+TEST_F(ApiTest, LastTransportCommandOfAnActionWins)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetEnabled")(true);
+    runCommand(1007); // play
+    runCommand(1016); // stop
+    RunTimer();
+    RunTimer();
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+    runCommand(40044); // play/stop
+    runCommand(40044);
+    RunTimer();
+    RunTimer();
+    EXPECT_FALSE(get<bool()>("GetPlaying")());
+    runCommand(1016);
+    runCommand(40044);
+    RunTimer();
+    RunTimer();
+    EXPECT_TRUE(get<bool()>("GetPlaying")());
+}
+
 // For example, while another program uses the audio device
 static void IgnorePlay()
 {

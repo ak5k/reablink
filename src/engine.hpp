@@ -35,6 +35,15 @@ struct ActiveTempo
     bool linear;
 };
 
+// What captured commands and scripts asked for since the last tick
+enum TransportRequest
+{
+    REQUEST_NONE,
+    REQUEST_START,
+    REQUEST_STOP,
+    REQUEST_STOP_THEN_START, // stops in the next tick and starts in the one after it
+};
+
 // Keeps REAPER and a Link session in step. The tick is realtime critical although it runs on the main
 // thread: no allocations, locks or waits, no work that grows with the project except when a launch
 // is prepared or cut short, no tab changes except to restore the play rate of a tab that the user left,
@@ -55,12 +64,13 @@ public:
     double quantum() const;
     void setLaunchOffset(double seconds);
     double timelineOffset() const;
-    void requestStart();
-    void requestStop();
     void requestTempo(double bpm);
     void followSessionTempo(); // the session tempo was set on purpose, so a Puppet or Master adopts it
 
     // Main thread
+    void requestStart();
+    void requestStop();
+    TransportRequest transportRequest() const;
     void setPuppet(bool enabled);
     bool isLaunching() const; // counting in or about to; false when REAPER did not start
     bool tick(const TickInput& input, ableton::Link::SessionState* session); // true to commit the session
@@ -106,8 +116,7 @@ private:
     std::atomic<bool> mMaster{false};
     std::atomic<bool> mPuppet{false};
     std::atomic<bool> mLocalTempoPush{true};
-    std::atomic<bool> mStartRequested{false};
-    std::atomic<bool> mStopRequested{false};
+    TransportRequest mTransportRequest{REQUEST_NONE};
     std::atomic<bool> mFollowSessionTempo{false};
     std::atomic<double> mRequestedTempo{0.}; // 0 means no request
     std::atomic<double> mQuantum{4.};
