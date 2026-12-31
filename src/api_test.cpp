@@ -224,6 +224,22 @@ static void PlayAndTurnPuppetOff()
     ((void (*)(bool, bool*))fakeReaper.registered["API_Blink_SetPuppet"])(false, nullptr);
 }
 
+// Link counts microseconds, and ignores a start or stop that is not later than the one before.
+TEST_F(ApiTest, NoStartOrStopGetsLostWhenTheyComeAtOnce)
+{
+    void (*setPlaying)(bool, double) = get<void(bool, double)>("SetPlaying");
+    bool (*getPlaying)() = get<bool()>("GetPlaying");
+    int lostCount = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        bool isPlaying = i % 2 == 0;
+        setPlaying(isPlaying, 1.);
+        if (getPlaying() != isPlaying)
+            lostCount++;
+    }
+    EXPECT_EQ(lostCount, 0);
+}
+
 TEST_F(ApiTest, DisablingInsideATickWaitsForItsEnd)
 {
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);

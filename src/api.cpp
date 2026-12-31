@@ -252,13 +252,23 @@ const char* defstring_GetEnabled =
     "bool\0\0\0"
     "Is Blink currently enabled?";
 
+// Link ignores a start or stop in the same microsecond as the one before, such as one that a tick has just committed.
+static void CommitStartStop(LinkSession* session, const ableton::Link::SessionState& state)
+{
+    std::chrono::microseconds now = linkClock.micros();
+    while (linkClock.micros() == now)
+    {
+    }
+    session->link.commitAppSessionState(state);
+}
+
 static void StopLocalSession(LinkSession* session)
 {
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     if (!state.isPlaying())
         return;
     state.setIsPlaying(false, linkClock.micros());
-    session->link.commitAppSessionState(state);
+    CommitStartStop(session, state);
 }
 
 /*! @brief Enable/disable Link.
@@ -583,7 +593,7 @@ void SetPlaying(bool playing, double time)
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.setIsPlaying(playing, DoubleToMicros(time));
-    session->link.commitAppSessionState(state);
+    CommitStartStop(session, state);
 }
 
 const char* defstring_SetPlaying =
@@ -651,7 +661,7 @@ void SetPlayingAndBeatAtTimeRequest(bool playing, double time, double beat, doub
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.setIsPlayingAndRequestBeatAtTime(playing, DoubleToMicros(time), beat, quantum);
-    session->link.commitAppSessionState(state);
+    CommitStartStop(session, state);
 }
 
 const char* defstring_SetPlayingAndBeatAtTimeRequest =
