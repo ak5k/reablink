@@ -789,7 +789,13 @@ static bool OnCommand(int command, int flag)
         return false;
 
     LinkSession* session = linkSession;
-    double tempo = GetTempo();
+    double tempo = 0.;
+    if (command >= COMMAND_TEMPO_UP_1_BPM && command <= COMMAND_TEMPO_DOWN_TENTH_BPM)
+    {
+        tempo = session->engine.requestedTempo(); // an earlier command in the same custom action
+        if (tempo == 0.)
+            tempo = GetTempo();
+    }
     switch (command)
     {
     case COMMAND_PLAY:

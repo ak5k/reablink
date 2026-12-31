@@ -313,7 +313,12 @@ TransportRequest Engine::transportRequest() const
 
 void Engine::requestTempo(double bpm)
 {
-    mRequestedTempo = bpm;
+    mRequestedTempo = ClampToLinkRange(bpm);
+}
+
+double Engine::requestedTempo() const
+{
+    return mRequestedTempo;
 }
 
 void Engine::followSessionTempo()
@@ -402,7 +407,8 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
     if (mTransportRequest != REQUEST_NONE)
         session->setIsPlaying(mTransportRequest == REQUEST_START, input.hostTime);
     mTransportRequest = mTransportRequest == REQUEST_STOP_THEN_START ? REQUEST_START : REQUEST_NONE;
-    double requestedTempo = mRequestedTempo.exchange(0.);
+    double requestedTempo = mRequestedTempo;
+    mRequestedTempo = 0.;
     if (requestedTempo > 0.)
         session->setTempo(requestedTempo, input.hostTime);
 

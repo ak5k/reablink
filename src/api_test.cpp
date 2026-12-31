@@ -399,6 +399,23 @@ TEST_F(ApiTest, LastTransportCommandOfAnActionWins)
     EXPECT_TRUE(get<bool()>("GetPlaying")());
 }
 
+TEST_F(ApiTest, TempoCommandsOfAnActionAddUp)
+{
+    get<void(bool)>("SetCaptureTransportCommands")(true);
+    get<void(bool)>("SetEnabled")(true);
+    runCommand(41135); // up by 10
+    runCommand(41135);
+    runCommand(41129); // up by 1
+    RunTimer();
+    EXPECT_NEAR(get<double()>("GetTempo")(), 141., 1e-3);
+
+    for (int i = 0; i < 20; i++)
+        runCommand(41136); // down by 10, to Link's lowest tempo
+    runCommand(41135);
+    RunTimer();
+    EXPECT_NEAR(get<double()>("GetTempo")(), 30., 1e-3);
+}
+
 // For example, while another program uses the audio device
 static void IgnorePlay()
 {

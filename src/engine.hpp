@@ -64,13 +64,14 @@ public:
     double quantum() const;
     void setLaunchOffset(double seconds);
     double timelineOffset() const;
-    void requestTempo(double bpm);
     void followSessionTempo(); // the session tempo was set on purpose, so a Puppet or Master adopts it
 
     // Main thread
     void requestStart();
     void requestStop();
     TransportRequest transportRequest() const;
+    void requestTempo(double bpm); // limited to Link's range
+    double requestedTempo() const; // 0 when there is no request
     void setPuppet(bool enabled);
     bool isLaunching() const; // counting in or about to; false when REAPER did not start
     bool tick(const TickInput& input, ableton::Link::SessionState* session); // true to commit the session
@@ -118,7 +119,7 @@ private:
     std::atomic<bool> mLocalTempoPush{true};
     TransportRequest mTransportRequest{REQUEST_NONE};
     std::atomic<bool> mFollowSessionTempo{false};
-    std::atomic<double> mRequestedTempo{0.}; // 0 means no request
+    double mRequestedTempo{0.};
     std::atomic<double> mQuantum{4.};
     std::atomic<bool> mQuantumSet{false}; // by a script, so the first tick keeps it
     std::atomic<double> mLaunchOffset{0.};
