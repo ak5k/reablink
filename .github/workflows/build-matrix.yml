@@ -46,6 +46,7 @@ jobs:
             os: windows-latest
             arch: x64
             cmake_args: -A x64
+            test: true
           - name: windows-x86
             os: windows-latest
             arch: x86
@@ -62,6 +63,7 @@ jobs:
             os: macos-latest
             arch: arm64
             cmake_args: -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            test: true
     env:
       # cmake/linux-cross.cmake reads both.
       ARCH: ${{ matrix.arch }}
@@ -105,12 +107,18 @@ jobs:
 
       - name: Configure
         run: >-
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=${{ matrix.test && 'ON' || 'OFF' }}
+          -DWARNINGS_AS_ERRORS=${{ matrix.test && 'ON' || 'OFF' }}
           ${{ matrix.cmake_args }}
           ${{ matrix.cross_compiler && '-DCMAKE_TOOLCHAIN_FILE=cmake/linux-cross.cmake' || '' }}
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      - name: Test
+        if: matrix.test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -j
 
       - name: Check that the plugin runs on CPUs without AVX
         if: matrix.name == 'linux-x86_64' || matrix.name == 'linux-i686'

@@ -48,27 +48,3 @@ jobs:
 
       - name: Test
         run: ctest --preset ${{ matrix.preset }} -j
-
-  test-native:
-    name: test-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # The test of the version number needs the tags.
-          fetch-depth: 0
-
-      # The runners' Visual Studio and Xcode versions change, so these use CMake's default generator.
-      - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DWARNINGS_AS_ERRORS=ON
-
-      - name: Build
-        run: cmake --build build --config Debug --parallel
-
-      - name: Test
-        run: ctest --test-dir build -C Debug --output-on-failure -j
