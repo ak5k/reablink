@@ -416,7 +416,7 @@ void SetTempoAtTime(double bpm, double time)
 
 const char* defstring_SetTempoAtTime =
     "void\0double,double\0bpm,time\0"
-    "Set tempo to given bpm value, taking effect (heard from speakers)"
+    "Set tempo to given bpm value, taking effect (heard from speakers) "
     "at given wall clock time." IGNORES_BAD_NUMBERS;
 
 /*! @brief: Set the timeline tempo to the given
