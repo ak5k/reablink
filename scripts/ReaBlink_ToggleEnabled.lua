@@ -1,10 +1,9 @@
 if reaper.Blink_GetEnabled() then
-    state = 0
     reaper.Blink_SetEnabled(false)
 else
-    state = 1
     reaper.Blink_SetEnabled(true)
 end
+state = reaper.Blink_GetEnabled() and 1 or 0 -- REAPER can refuse to enable it
 is_new_value, filename, sectionID, cmdID, mode, resolution, val =
     reaper.get_action_context()
 reaper.SetToggleCommandState(sectionID, cmdID, state)
