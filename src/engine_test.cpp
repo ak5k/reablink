@@ -1813,6 +1813,31 @@ TEST_F(EngineTest, PositionFromAnotherBufferDoesNotCount)
     EXPECT_EQ(fakeReaper.playRate, 1.);
 }
 
+TEST_F(EngineTest, TimelineOffsetIsZeroWhileNothingPlays)
+{
+    followPlaying(0.02);
+    run(10);
+    EXPECT_NEAR(engine.timelineOffset(), 0.02, 2e-3);
+    ShowProject(2); // the old tab plays on, without corrections
+    run(1);
+    EXPECT_EQ(engine.timelineOffset(), 0.);
+
+    ShowProject(1);
+    run(10);
+    EXPECT_NE(engine.timelineOffset(), 0.);
+    session->setIsPlaying(false, now);
+    run(2);
+    EXPECT_EQ(engine.timelineOffset(), 0.);
+
+    fakeReaper.playState = 1;
+    run(20);
+    session->forceBeatAtTime(0.5, now, 4.);
+    run(10);
+    EXPECT_NE(engine.timelineOffset(), 0.);
+    engine.setPuppet(false);
+    EXPECT_EQ(engine.timelineOffset(), 0.);
+}
+
 TEST_F(EngineTest, TimelineOffsetIsSteadyAcrossTheBeat)
 {
     connect(1);

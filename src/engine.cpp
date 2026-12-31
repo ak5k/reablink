@@ -391,6 +391,7 @@ void Engine::leaveProject()
     mCorrecting = false;
     mPlaying = false;
     mStartedLocally = false;
+    mTimelineOffset = 0.;
 }
 
 bool Engine::tick(const TickInput& input, ableton::Link::SessionState* session)
@@ -558,6 +559,7 @@ void Engine::finishPlaying()
     mCorrecting = false;
     mPlaying = false;
     mStartedLocally = false;
+    mTimelineOffset = 0.;
 }
 
 void Engine::startTransport(const TickInput& input)
