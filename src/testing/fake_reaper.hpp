@@ -54,8 +54,10 @@ struct FakeProject
     double playRate = 1.;
     double length = 0.;
     bool repeat = false;
-    double loopStart = 0.;
+    double loopStart = 0.; // the loop points, which repeat uses
     double loopEnd = 0.;
+    double selectionStart = 0.; // the time selection; REAPER keeps both the same only while they are linked
+    double selectionEnd = 0.;
     int queuedRegion = 0;
 };
 

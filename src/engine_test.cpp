@@ -488,6 +488,22 @@ TEST_F(EngineTest, TempoChangeInTheLastLoopBeatIsAppliedAfterIt)
     EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3);
 }
 
+// The loop points need not be linked to the time selection.
+TEST_F(EngineTest, TimeSelectionIsNoLoop)
+{
+    fakeReaper.repeat = true;
+    fakeReaper.loopEnd = 8.;
+    fakeReaper.selectionEnd = 4.;
+    connect(1);
+    followSession();
+    fakeReaper.playState = 1;
+    fakeReaper.playPosition = 3.5;
+    run(2);
+    session->setTempo(130., now);
+    run(2);
+    EXPECT_NEAR(fakeReaper.projectBpm, 130., 1e-3); // at once, as the loop goes on
+}
+
 TEST_F(EngineTest, ScriptedQuantumLastsUntilTheTimeSignatureChanges)
 {
     engine.setQuantum(8.);

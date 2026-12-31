@@ -595,10 +595,10 @@ static int FakeGetSetRepeat(int)
     return fakeReaper.repeat ? 1 : 0;
 }
 
-static void FakeGetSet_LoopTimeRange(bool, bool, double* start, double* end, bool)
+static void FakeGetSet_LoopTimeRange(bool, bool isLoop, double* start, double* end, bool)
 {
-    *start = fakeReaper.loopStart;
-    *end = fakeReaper.loopEnd;
+    *start = isLoop ? fakeReaper.loopStart : fakeReaper.selectionStart;
+    *end = isLoop ? fakeReaper.loopEnd : fakeReaper.selectionEnd;
 }
 
 static int FakeGetToggleCommandState(int command)

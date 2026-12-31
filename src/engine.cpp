@@ -239,7 +239,7 @@ static bool IsInLastLoopBeat(double time)
         return false;
     double start = 0.;
     double end = 0.;
-    GetSet_LoopTimeRange(false, false, &start, &end, false);
+    GetSet_LoopTimeRange(false, true, &start, &end, false);
     if (time <= start || time >= end)
         return false;
     double beat = TimeMap2_timeToBeats(nullptr, time, nullptr, nullptr, nullptr, nullptr);
@@ -802,7 +802,7 @@ void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* sess
     {
         double loopStart = 0.;
         double loopEnd = 0.;
-        GetSet_LoopTimeRange(false, false, &loopStart, &loopEnd, false);
+        GetSet_LoopTimeRange(false, true, &loopStart, &loopEnd, false);
         if (position > loopStart && position < loopEnd)
         {
             double startBeat = TimeMap2_timeToBeats(nullptr, loopStart, &measure, nullptr, nullptr, nullptr);
