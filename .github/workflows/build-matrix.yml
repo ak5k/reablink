@@ -81,21 +81,24 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates curl g++ git make ${{ matrix.cross_compiler }}
           # Ubuntu 20.04's own CMake is too old.
-          curl -fsSL "https://github.com/Kitware/CMake/releases/download/v4.0.3/cmake-4.0.3-linux-$(uname -m).tar.gz" |
+          latest_release="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Kitware/CMake/releases/latest)"
+          cmake_version="${latest_release##*/v}"
+          cmake_name="cmake-$cmake_version-linux-$(uname -m)"
+          curl -fsSL "https://github.com/Kitware/CMake/releases/download/v$cmake_version/$cmake_name.tar.gz" |
             tar -xz -C /opt
-          echo "/opt/cmake-4.0.3-linux-$(uname -m)/bin" >> "$GITHUB_PATH"
+          echo "/opt/$cmake_name/bin" >> "$GITHUB_PATH"
           # Another user owns the checkout, and CMake reads the version with git.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.checkout_ref }}
           # CMake reads the version from the tags.
           fetch-depth: 0
 
       - name: Cache CMake deps
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6
         with:
           path: build/_deps
           key: ${{ matrix.container || runner.os }}-${{ matrix.arch }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake') }}
@@ -120,7 +123,7 @@ jobs:
           fi
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: |

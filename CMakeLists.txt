@@ -36,11 +36,10 @@ FetchContent_Declare(
     EXCLUDE_FROM_ALL
 )
 
-# Neither repository has release tags, so both are pinned to a commit.
 FetchContent_Declare(
     WDL
     GIT_REPOSITORY https://github.com/justinfrankel/WDL
-    GIT_TAG 7e63ee35806a28d44cf02e7236a5c20ab34a5b2e
+    GIT_TAG origin/main
     SYSTEM
     EXCLUDE_FROM_ALL
 )
@@ -48,12 +47,23 @@ FetchContent_Declare(
 FetchContent_Declare(
     reaper-sdk
     GIT_REPOSITORY https://github.com/justinfrankel/reaper-sdk
-    GIT_TAG 61cc0d4ada1e4d8438186ed8ba5e5f9d72b148b9
+    GIT_TAG origin/main
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 
 FetchContent_MakeAvailable(link WDL reaper-sdk)
+
+# WDL and reaper-sdk follow a branch, so the log has to tell what a build contains.
+foreach(dependency wdl reaper-sdk)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} log -1 --format=%H
+        WORKING_DIRECTORY ${${dependency}_SOURCE_DIR}
+        OUTPUT_VARIABLE DEPENDENCY_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    message(STATUS "${dependency} commit: ${DEPENDENCY_COMMIT}")
+endforeach()
 
 if(NOT WIN32)
     # reaper_plugin.h includes ../WDL/swell/swell.h.
@@ -107,7 +117,7 @@ if(BUILD_TESTING)
     FetchContent_Declare(
         googletest
         GIT_REPOSITORY https://github.com/google/googletest
-        GIT_TAG v1.18.0
+        GIT_TAG origin/main
         GIT_SHALLOW TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
