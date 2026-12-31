@@ -9,6 +9,7 @@
 #include <chrono>
 #include <limits>
 #include <locale.h>
+#include <math.h>
 #include <string.h>
 #include <thread>
 
@@ -103,6 +104,18 @@ protected:
     bool runCommand(int command)
     {
         return ((bool (*)(int, int))fakeReaper.registered["hookcommand"])(command, 0);
+    }
+
+    // Link's thread starts a new session after it was enabled, which brings the old tempo back for a moment.
+    double waitForTempo(double bpm)
+    {
+        double tempo = get<double()>("GetTempo")();
+        for (int i = 0; i < 5000 && fabs(tempo - bpm) > 1e-3; i++)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            tempo = get<double()>("GetTempo")();
+        }
+        return tempo;
     }
 
     // Waits until the last buffer, one sample long, is old.
@@ -486,13 +499,13 @@ TEST_F(ApiTest, TempoCommandsOfAnActionAddUp)
     runCommand(41135);
     runCommand(41129); // up by 1
     RunTimer();
-    EXPECT_NEAR(get<double()>("GetTempo")(), 141., 1e-3);
+    EXPECT_NEAR(waitForTempo(141.), 141., 1e-3);
 
     for (int i = 0; i < 20; i++)
         runCommand(41136); // down by 10, to Link's lowest tempo
     runCommand(41135);
     RunTimer();
-    EXPECT_NEAR(get<double()>("GetTempo")(), 30., 1e-3);
+    EXPECT_NEAR(waitForTempo(30.), 30., 1e-3);
 }
 
 // The session has no pause, so a paused REAPER is already stopped for it.
