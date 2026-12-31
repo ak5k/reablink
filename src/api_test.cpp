@@ -213,12 +213,14 @@ TEST_F(ApiTest, TickInsideATickIsSkipped)
 static void PlayAndDisable()
 {
     fakeReaper.playState = 1;
+    PassTime();
     ((void (*)(bool))fakeReaper.registered["API_Blink_SetEnabled"])(false);
 }
 
 static void PlayAndTurnPuppetOff()
 {
     fakeReaper.playState = 1;
+    PassTime();
     ((void (*)(bool, bool*))fakeReaper.registered["API_Blink_SetPuppet"])(false, nullptr);
 }
 

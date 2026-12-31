@@ -1,3 +1,4 @@
+#include <chrono>
 #include <WDL/wdltypes.h>
 //
 #include "fake_reaper.hpp"
@@ -679,8 +680,17 @@ extern "C"
 }
 #endif
 
+void PassTime()
+{
+    std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::microseconds(5);
+    while (std::chrono::steady_clock::now() < end)
+    {
+    }
+}
+
 void RunTimer()
 {
+    PassTime();
     if (fakeReaper.timerCallback)
         ((TIMERPROC)fakeReaper.timerCallback)(nullptr, WM_TIMER, fakeReaper.timerId, 0);
 }

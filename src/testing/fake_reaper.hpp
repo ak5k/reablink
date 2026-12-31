@@ -101,6 +101,9 @@ extern FakeReaper fakeReaper;
 
 void ResetFakeReaper();
 void AdvancePlayback(double seconds);
+// REAPER's timer runs every few milliseconds, and its calls take a while. Link counts microseconds, and ignores a start
+// or stop that is not later than the last one, so the clock has to move between two of them.
+void PassTime();
 void RunTimer();          // one tick, when a timer is set
 void ShowProject(int id); // switches tabs, and opens a new project for a new id
 void CloseProject(int id);
