@@ -980,27 +980,10 @@ static void RegisterApi(bool isRegistering)
     }
 }
 
-// The installers put a copy of ReaBlink Monitor next to the plug-in; add it to the action list once.
-static void AddMonitorScript()
-{
-    if (GetExtState("ak5k", "reablink_init")[0] != '\0')
-        return;
-
-#ifdef __APPLE__
-    std::string path = "/Library/Application Support/REAPER";
-#else
-    std::string path = GetResourcePath();
-#endif
-    path += "/UserPlugins/ReaBlink_Monitor_init.lua";
-    if (file_exists(path.c_str()) && AddRemoveReaScript(true, 0, path.c_str(), true) != 0)
-        SetExtState("ak5k", "reablink_init", "1", true);
-}
-
 void Init()
 {
     RegisterApi(true);
     Register("projectconfig", &projectExtension);
-    AddMonitorScript();
 }
 
 // REAPER is closing, so this leaves the project alone.

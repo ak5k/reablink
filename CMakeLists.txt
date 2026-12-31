@@ -214,7 +214,7 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX
         "${USER_CONFIG_DIR}/REAPER"
         CACHE PATH
-        "REAPER resource path where to install ReaPack"
+        "REAPER resource path where to install ReaBlink"
         FORCE
     )
 endif()
@@ -239,7 +239,6 @@ set_target_properties(
 set(REAPER_USER_PLUGINS "UserPlugins")
 install(
     TARGETS ${PROJECT_NAME}
-    COMPONENT ${PROJECT_NAME}
     RUNTIME
         DESTINATION
             "${REAPER_USER_PLUGINS}" # Windows .dll
@@ -247,77 +246,10 @@ install(
         DESTINATION
             "${REAPER_USER_PLUGINS}" # Linux .so/macOS .dylib
 )
-
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ReaBlink_Monitor.lua
-    ${CMAKE_CURRENT_BINARY_DIR}/ReaBlink_Monitor_init.lua
-    COPYONLY
-)
-install(
-    FILES "${CMAKE_CURRENT_BINARY_DIR}/ReaBlink_Monitor_init.lua"
-    COMPONENT ${PROJECT_NAME}
-    DESTINATION "${REAPER_USER_PLUGINS}"
-)
-
-# Set the component as required
-set(CPACK_COMPONENT_${PROJECT_NAME}_REQUIRED ON)
 if(WIN32)
     install(
         FILES $<TARGET_PDB_FILE:${PROJECT_NAME}>
-        COMPONENT ${PROJECT_NAME}
         DESTINATION "${REAPER_USER_PLUGINS}"
         OPTIONAL
     )
 endif()
-
-if(APPLE)
-    set(CPACK_PACKAGING_INSTALL_PREFIX "/Library/Application Support/REAPER")
-    set(CPACK_COMPONENTS_ALL ${PROJECT_NAME})
-    set(CPACK_GENERATOR productbuild)
-elseif(WIN32)
-    set(CPACK_GENERATOR NSIS)
-else()
-    set(CPACK_GENERATOR TXZ)
-endif()
-
-if(CMAKE_SIZEOF_VOID_P EQUAL "8")
-    set(CPUBITS "64")
-else()
-    set(CPUBITS "32")
-endif()
-
-if(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
-    set(CPACK_PACKAGE_FILE_NAME "${PROJECT_NAME}-${PROJECT_VERSION}-macOS")
-endif()
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
-    execute_process(
-        COMMAND
-            ${CMAKE_COMMAND} -E create_symlink
-            # source
-            "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
-            # target
-            "${CMAKE_CURRENT_BINARY_DIR}/link_readme.txt"
-    )
-    set(CPACK_RESOURCE_FILE_README
-        "${CMAKE_CURRENT_BINARY_DIR}/link_readme.txt"
-    )
-endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
-    execute_process(
-        COMMAND
-            ${CMAKE_COMMAND} -E create_symlink
-            # source
-            "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
-            # target
-            "${CMAKE_CURRENT_BINARY_DIR}/link_license.txt"
-    )
-    set(CPACK_RESOURCE_FILE_LICENSE
-        "${CMAKE_CURRENT_BINARY_DIR}/link_license.txt"
-    )
-endif()
-
-set(CPACK_NSIS_PACKAGE_NAME "${PROJECT_NAME}")
-set(CPACK_NSIS_CPUBITS ${CPUBITS})
-
-include(CPack)

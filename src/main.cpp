@@ -25,7 +25,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
     // reaperapi-funcs.sh lists the functions that the sources use.
     const ApiImport imports[] = {
         REQUIRED_API(AddProjectMarker2),
-        REQUIRED_API(AddRemoveReaScript),
         REQUIRED_API(Audio_IsRunning),
         REQUIRED_API(Audio_RegHardwareHook),
         REQUIRED_API(CSurf_OnPlayRateChange),
@@ -43,7 +42,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(FindTempoTimeSigMarker),
         REQUIRED_API(GetActiveTake),
         REQUIRED_API(GetCursorPosition),
-        REQUIRED_API(GetExtState),
         REQUIRED_API(GetLastMarkerAndCurRegion),
         REQUIRED_API(GetMediaItemInfo_Value),
         REQUIRED_API(GetMediaItem_Track),
@@ -52,7 +50,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(GetPlayState),
         REQUIRED_API(GetPlayStateEx),
         REQUIRED_API(GetProjectLength),
-        REQUIRED_API(GetResourcePath),
         REQUIRED_API(GetSetRepeat),
         REQUIRED_API(GetSet_LoopTimeRange),
         REQUIRED_API(GetTempoTimeSigMarker),
@@ -71,7 +68,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(SetCurrentBPM),
         REQUIRED_API(SetEditCurPos),
         REQUIRED_API(SetEditCurPos2),
-        REQUIRED_API(SetExtState),
         REQUIRED_API(SetTempoTimeSigMarker),
         REQUIRED_API(ShowConsoleMsg),
         REQUIRED_API(TakeIsMIDI),
@@ -81,7 +77,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(TimeMap_GetTimeSigAtTime),
         REQUIRED_API(UpdateTimeline),
         REQUIRED_API(ValidatePtr2),
-        REQUIRED_API(file_exists),
         REQUIRED_API(plugin_register),
     };
 
