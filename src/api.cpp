@@ -869,9 +869,7 @@ const char* defstring_SetCaptureTransportCommands =
 
 double GetVersion()
 {
-    auto major = PROJECT_VERSION_MAJOR;
-    auto minor = PROJECT_VERSION_MINOR;
-    return std::stod(std::string(std::to_string(major) + "." + std::to_string(minor)));
+    return PROJECT_VERSION_NUMBER;
 }
 
 const char* defstring_GetVersion =

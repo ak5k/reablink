@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <chrono>
 #include <limits>
+#include <locale.h>
 #include <string.h>
 #include <thread>
 
@@ -130,6 +131,18 @@ TEST_F(ApiTest, PublishedFunctionsAreUnchanged)
         definition += strlen(definition) + 1;
         EXPECT_GT(strlen(definition), 0u);
     }
+}
+
+// A comma as the decimal separator must not change the number: 0.4.0 is 0.4 everywhere.
+TEST_F(ApiTest, VersionDoesNotDependOnTheDecimalSeparator)
+{
+    double version = get<double()>("GetVersion")();
+    if (!setlocale(LC_NUMERIC, "fi-FI") && !setlocale(LC_NUMERIC, "fi_FI.UTF-8"))
+        GTEST_SKIP() << "This system has no locale with a decimal comma.";
+    double versionWithComma = get<double()>("GetVersion")();
+    setlocale(LC_NUMERIC, "C");
+    EXPECT_GT(version, 0.);
+    EXPECT_EQ(versionWithComma, version);
 }
 
 TEST_F(ApiTest, ShutdownUnregistersEverything)
