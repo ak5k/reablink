@@ -58,7 +58,9 @@ protected:
     void run(int ticks)
     {
         for (int i = 0; i < ticks; i++)
+        {
             runAfter(12);
+        }
     }
 
     void runAfter(int milliseconds)
@@ -667,7 +669,9 @@ TEST_F(EngineTest, FutureStartCountsInAndLandsOnItsTime)
     EXPECT_EQ(fakeReaper.playState, 1);
     EXPECT_EQ(fakeReaper.regions.size(), 2u);
     while (now < startTime + std::chrono::milliseconds(100))
+    {
         run(1);
+    }
     EXPECT_TRUE(fakeReaper.regions.empty());
     EXPECT_NEAR(fakeReaper.playPosition, (now - startTime).count() / 1e6, 1e-3);
 }
@@ -679,7 +683,9 @@ TEST_F(EngineTest, FutureStartInsideAQuantumLandsAtItsEnd)
     followSession();
     session->setIsPlaying(true, startTime);
     while (now < startTime + std::chrono::milliseconds(1100))
+    {
         run(1);
+    }
     EXPECT_TRUE(fakeReaper.regions.empty());
     EXPECT_NEAR(fakeReaper.playPosition, (now - startTime).count() / 1e6 - 1., 1e-3);
 }
@@ -752,7 +758,9 @@ TEST_F(EngineTest, LandingDoesNotSearchTheProject)
 {
     connect(1);
     for (int i = 0; i < 400; i++)
+    {
         fakeReaper.regions.push_back({1000 + i, 0., 1., "region"});
+    }
     fakeReaper.cursor = 2.;
     followSession();
     session->setIsPlaying(true, now);
@@ -958,7 +966,9 @@ TEST_F(EngineTest, LaunchIsForgottenWhenItsProjectIsReplaced)
     startCountIn();
     engine.forgetProject();
     for (FakeRegion& region : fakeReaper.regions) // the loaded project happens to use the same ids
+    {
         region.name = "verse";
+    }
     engine.setPuppet(false);
     EXPECT_EQ(fakeReaper.regions.size(), 2u);
 }
@@ -1357,13 +1367,19 @@ TEST_F(EngineTest, TempoChangesWhileLandingAreHandledAsAfterIt)
         followSession();
         startCountIn();
         while (GetPlayPosition2() > 2.)
+        {
             run(1);
+        }
         ASSERT_GT(GetPlayPosition(), 2.);
         double expected = isRequest ? 130. : session->tempo();
         if (isRequest)
+        {
             engine.requestTempo(130.);
+        }
         else
+        {
             session->setTempo(90., now); // by a peer
+        }
         run(50);
         EXPECT_NEAR(session->tempo(), expected, 1e-3);
         EXPECT_NEAR(fakeReaper.projectBpm, expected, 1e-3);
@@ -1380,7 +1396,9 @@ TEST_F(EngineTest, PuppetAdoptsAPeersTempoWhileLanding)
     followSession();
     startCountIn();
     while (GetPlayPosition2() > 2.)
+    {
         run(1);
+    }
     session->setTempo(90., now);
     run(50);
     EXPECT_NEAR(session->tempo(), 90., 1e-3);
@@ -1443,7 +1461,9 @@ TEST_F(EngineTest, RelaunchFromTheSameCountInLandsInPhase)
         ASSERT_FALSE(HasFatalFailure());
         double start = fakeReaper.regions[1].start;
         while (GetPlayPosition2() < start + stop)
+        {
             run(1);
+        }
         session->setIsPlaying(false, now);
         run(1);
         EXPECT_TRUE(fakeReaper.regions.empty());
@@ -1544,9 +1564,13 @@ TEST_F(EngineTest, LeavingBeforeTheJumpIsQueuedCleansUp)
         run(2); // REAPER has just started
         ASSERT_EQ(fakeReaper.playState, 1);
         if (isSwitch)
+        {
             ShowProject(2);
+        }
         else
+        {
             session->setIsPlaying(false, now);
+        }
         run(3);
         const FakeProject& left = isSwitch ? fakeReaper.otherProjects[1] : fakeReaper;
         EXPECT_TRUE(left.regions.empty());

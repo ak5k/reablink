@@ -78,7 +78,9 @@ static const ableton::Link::Clock linkClock;
 static LinkSession* RequireLinkSession()
 {
     if (!linkSession)
+    {
         linkSession = std::make_unique<LinkSession>();
+    }
     return linkSession.get();
 }
 
@@ -111,7 +113,9 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     (void)message;
     (void)time;
     if (id != timerId || isTicking) // a REAPER call in a tick can run the next timer message
+    {
         return;
+    }
     isTicking = true;
 
     BufferTiming timing = {};
@@ -145,7 +149,9 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
 
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     if (session->engine.tick(input, &state)) // committing allocates and wakes Link's thread
+    {
         session->link.commitAppSessionState(state);
+    }
     isTicking = false;
     ApplyPendingChanges();
 }
@@ -154,9 +160,13 @@ static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook
 {
     (void)hook;
     if (isPost)
+    {
         bufferTimingFeed.endBuffer();
+    }
     else
+    {
         bufferTimingFeed.beginBuffer({length, sampleRate, linkClock.micros().count() / 1.0e6});
+    }
 }
 
 static audio_hook_register_t audioHook{OnAudioBuffer, nullptr, nullptr, 0, 0, nullptr};
@@ -164,10 +174,14 @@ static audio_hook_register_t audioHook{OnAudioBuffer, nullptr, nullptr, 0, 0, nu
 static bool StartTicking()
 {
     if (Audio_RegHardwareHook(true, &audioHook) <= 0)
+    {
         return false;
+    }
     timerId = SetTimer(nullptr, 0, TICK_INTERVAL, &OnTimer);
     if (timerId == 0)
+    {
         Audio_RegHardwareHook(false, &audioHook);
+    }
     return timerId != 0;
 }
 
@@ -201,7 +215,9 @@ static void BeginLoadProjectState(bool isUndo, project_config_extension_t* exten
     (void)extension;
     LinkSession* session = linkSession.get();
     if (!isUndo && session)
+    {
         session->engine.forgetProject();
+    }
 }
 
 static project_config_extension_t
@@ -266,7 +282,9 @@ static void StopLocalSession(LinkSession* session)
 {
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     if (!state.isPlaying())
+    {
         return;
+    }
     state.setIsPlaying(false, linkClock.micros());
     CommitStartStop(session, state);
 }
@@ -279,9 +297,13 @@ void SetEnabled(bool enable)
 {
     isDisablePending = isTicking && !enable;
     if (isDisablePending)
+    {
         return;
+    }
     if (enable == isRunning)
+    {
         return;
+    }
 
     LinkSession* session = RequireLinkSession();
     if (enable)
@@ -291,7 +313,9 @@ void SetEnabled(bool enable)
         session->engine.release();
         isRunning = StartTicking();
         if (!isRunning)
+        {
             return;
+        }
         session->link.enableStartStopSync(isStartStopSyncEnabled);
         session->link.enable(true);
     }
@@ -335,7 +359,9 @@ void SetStartStopSyncEnabled(bool enable)
 {
     isStartStopSyncEnabled = enable;
     if (isRunning)
+    {
         linkSession->link.enableStartStopSync(enable);
+    }
 }
 
 const char* defstring_SetStartStopSyncEnabled =
@@ -401,7 +427,9 @@ const char* defstring_GetTempo =
 void SetTempoAtTime(double bpm, double time)
 {
     if (!std::isfinite(bpm) || !IsPosition(time))
+    {
         return;
+    }
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.setTempo(bpm, DoubleToMicros(time));
@@ -441,7 +469,9 @@ double GetBeatAtTime(double time, double quantum)
 {
     LinkSession* session = linkSession.get();
     if (!session || !IsPosition(time) || !IsQuantum(quantum))
+    {
         return 0.;
+    }
     return session->link.captureAppSessionState().beatAtTime(DoubleToMicros(time), quantum);
 }
 
@@ -465,7 +495,9 @@ double GetPhaseAtTime(double time, double quantum)
 {
     LinkSession* session = linkSession.get();
     if (!session || !IsPosition(time) || !IsQuantum(quantum))
+    {
         return 0.;
+    }
     return session->link.captureAppSessionState().phaseAtTime(DoubleToMicros(time), quantum);
 }
 
@@ -485,7 +517,9 @@ double GetTimeAtBeat(double beat, double quantum)
 {
     LinkSession* session = linkSession.get();
     if (!session || !IsPosition(beat) || !IsQuantum(quantum))
+    {
         return 0.;
+    }
     return MicrosToDouble(session->link.captureAppSessionState().timeAtBeat(beat, quantum));
 }
 
@@ -531,7 +565,9 @@ const char* defstring_GetTimeAtBeat =
 void SetBeatAtTimeRequest(double beat, double time, double quantum)
 {
     if (!IsPosition(beat) || !IsPosition(time) || !IsQuantum(quantum))
+    {
         return;
+    }
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.requestBeatAtTime(beat, DoubleToMicros(time), quantum);
@@ -571,7 +607,9 @@ const char* defstring_SetBeatAtTimeRequest =
 void SetBeatAtTimeForce(double beat, double time, double quantum)
 {
     if (!IsPosition(beat) || !IsPosition(time) || !IsQuantum(quantum))
+    {
         return;
+    }
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.forceBeatAtTime(beat, DoubleToMicros(time), quantum);
@@ -589,7 +627,9 @@ const char* defstring_SetBeatAtTimeForce =
 void SetPlaying(bool playing, double time)
 {
     if (!IsPosition(time))
+    {
         return;
+    }
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.setIsPlaying(playing, DoubleToMicros(time));
@@ -634,7 +674,9 @@ const char* defstring_GetTimeForPlaying =
 void SetBeatAtStartPlayingTimeRequest(double beat, double quantum)
 {
     if (!IsPosition(beat) || !IsQuantum(quantum))
+    {
         return;
+    }
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.requestBeatAtStartPlayingTime(beat, quantum);
@@ -657,7 +699,9 @@ const char* defstring_SetBeatAtStartPlayingTimeRequest =
 void SetPlayingAndBeatAtTimeRequest(bool playing, double time, double beat, double quantum)
 {
     if (!IsPosition(time) || !IsPosition(beat) || !IsQuantum(quantum))
+    {
         return;
+    }
     LinkSession* session = RequireLinkSession();
     ableton::Link::SessionState state = session->link.captureAppSessionState();
     state.setIsPlayingAndRequestBeatAtTime(playing, DoubleToMicros(time), beat, quantum);
@@ -677,13 +721,19 @@ void StartStop()
 {
     LinkSession* session = linkSession.get();
     if (!session) // enabling would drop the request anyway
+    {
         return;
+    }
     TransportRequest request = session->engine.transportRequest();
     bool isPlaying = request == REQUEST_NONE ? GetPlaying() : request != REQUEST_STOP;
     if (isPlaying)
+    {
         session->engine.requestStop();
+    }
     else
+    {
         session->engine.requestStart();
+    }
 }
 
 const char* defstring_StartStop =
@@ -693,7 +743,9 @@ const char* defstring_StartStop =
 void SetQuantum(double quantum)
 {
     if (!IsQuantum(quantum))
+    {
         return;
+    }
     RequireLinkSession()->engine.setQuantum(quantum);
 }
 
@@ -718,7 +770,9 @@ const char* defstring_GetQuantum =
 void SetLaunchOffset(double offset)
 {
     if (!IsPosition(offset))
+    {
         return;
+    }
     RequireLinkSession()->engine.setLaunchOffset(offset);
 }
 
@@ -759,17 +813,23 @@ void SetPuppet(bool enable, bool* localTempoPushEnabled = nullptr)
     session->engine.setLocalTempoPush(localTempoPushEnabled ? *localTempoPushEnabled : true);
     isPuppetOffPending = isTicking && !enable;
     if (!isPuppetOffPending)
+    {
         session->engine.setPuppet(enable);
+    }
 }
 
 // A REAPER call in a tick can run a script or a control surface that turns ReaBlink off.
 static void ApplyPendingChanges()
 {
     if (isPuppetOffPending)
+    {
         linkSession->engine.setPuppet(false);
+    }
     isPuppetOffPending = false;
     if (isDisablePending)
+    {
         SetEnabled(false);
+    }
 }
 
 const char* defstring_SetPuppet =
@@ -801,7 +861,9 @@ static bool OnCommand(int command, int flag)
 {
     (void)flag;
     if (!GetEnabled())
+    {
         return false;
+    }
 
     LinkSession* session = linkSession.get();
     double tempo = 0.;
@@ -809,7 +871,9 @@ static bool OnCommand(int command, int flag)
     {
         tempo = session->engine.requestedTempo(); // an earlier command in the same custom action
         if (tempo == 0.)
+        {
             tempo = GetTempo();
+        }
     }
     switch (command)
     {
@@ -820,13 +884,19 @@ static bool OnCommand(int command, int flag)
             return true;
         }
         if (session->engine.isLaunching()) // REAPER would leave the count-in
+        {
             return true;
+        }
         // With Puppet, a playing REAPER restarts from the edit cursor. One that is stopped although
         // the session plays failed to launch, and only its own command can still start it.
         if (GetPuppet() && (GetPlaying() || (GetPlayState() & 1) != 0))
+        {
             return false;
+        }
         if (!GetPlaying())
+        {
             session->engine.requestStart();
+        }
         return true;
     case COMMAND_PLAY_STOP:
     case COMMAND_PLAY_PAUSE:
@@ -877,9 +947,13 @@ static bool OnCommand(int command, int flag)
 void SetCaptureTransportCommands(bool enable)
 {
     if (enable == isCapturingCommands)
+    {
         return;
+    }
     if (plugin_register(enable ? "hookcommand" : "-hookcommand", (void*)OnCommand) == 0 && enable)
+    {
         return;
+    }
     isCapturingCommands = enable;
 }
 
@@ -962,7 +1036,9 @@ static const ApiFunction apiFunctions[] = {
 static void Register(const char* name, void* pointer)
 {
     if (plugin_register(name, pointer) == 0 && name[0] != '-')
+    {
         ShowConsoleMsg((std::string("ReaBlink could not register ") + name + "\n").c_str());
+    }
 }
 
 static void RegisterApi(bool isRegistering)
@@ -987,7 +1063,9 @@ void Shutdown()
 {
     SetCaptureTransportCommands(false);
     if (isRunning)
+    {
         StopTicking();
+    }
     isRunning = false;
     isStartStopSyncEnabled = false;
     plugin_register("-projectconfig", &projectExtension);

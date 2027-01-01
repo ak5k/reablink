@@ -14,16 +14,22 @@ TrimmedAverage::TrimmedAverage(int maxCount)
 void TrimmedAverage::add(double value)
 {
     if ((int)mValues.size() < mMaxCount)
+    {
         mValues.push_back(value);
+    }
     else
+    {
         mValues[mNext] = value;
+    }
     mNext = (mNext + 1) % mMaxCount;
 }
 
 double TrimmedAverage::average()
 {
     if (mValues.empty())
+    {
         return 0.;
+    }
 
     mSorted = mValues;
     std::sort(mSorted.begin(), mSorted.end());
@@ -32,7 +38,9 @@ double TrimmedAverage::average()
     int quarter = count / 4;
     double sum = 0.;
     for (int i = quarter; i < count - quarter; i++)
+    {
         sum += mSorted[i];
+    }
     return sum / (count - 2 * quarter);
 }
 

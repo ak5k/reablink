@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.28)
 
 find_package(Git REQUIRED)
 execute_process(
-    COMMAND ${GIT_EXECUTABLE} describe --tags --abbrev=0 --match "v[0-9]*"
+    COMMAND
+        ${GIT_EXECUTABLE} describe --tags --abbrev=0 --match "v[0-9]*"
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     OUTPUT_VARIABLE GIT_VERSION_TAG
     ERROR_QUIET
@@ -10,14 +11,17 @@ execute_process(
 if(GIT_VERSION_TAG MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
     set(GIT_VERSION ${CMAKE_MATCH_1})
 else()
-    message(
-        WARNING
-        "No version tag found, as in a shallow clone or a source archive: building version 0.0.0"
-    )
+    message(WARNING "No version tag found, as in a shallow clone or a source archive: building version 0.0.0")
     set(GIT_VERSION 0.0.0)
 endif()
 
-project(reablink VERSION ${GIT_VERSION} LANGUAGES C CXX)
+project(
+    reablink
+    VERSION ${GIT_VERSION}
+    LANGUAGES
+        C
+        CXX
+)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,8 +37,7 @@ FetchContent_Declare(
     GIT_TAG Link-3.1.5
     # Link is header-only here: AbletonLinkConfig.cmake is included below, and its
     # own CMakeLists.txt, which builds the examples, stays out.
-    SOURCE_SUBDIR
-    do_not_add_subdirectory
+    SOURCE_SUBDIR do_not_add_subdirectory
     SYSTEM
     EXCLUDE_FROM_ALL
 )
@@ -55,12 +58,17 @@ FetchContent_Declare(
     EXCLUDE_FROM_ALL
 )
 
-FetchContent_MakeAvailable(link WDL reaper-sdk)
+FetchContent_MakeAvailable(
+    link
+    WDL
+    reaper-sdk
+)
 
 # WDL and reaper-sdk follow a branch, so the log has to tell what a build contains.
 foreach(dependency wdl reaper-sdk)
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} log -1 --format=%H
+        COMMAND
+            ${GIT_EXECUTABLE} log -1 --format=%H
         WORKING_DIRECTORY ${${dependency}_SOURCE_DIR}
         OUTPUT_VARIABLE DEPENDENCY_COMMIT
         OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -71,17 +79,15 @@ endforeach()
 if(NOT WIN32)
     # reaper_plugin.h includes ../WDL/swell/swell.h.
     file(
-        CREATE_LINK "${wdl_SOURCE_DIR}/WDL" "${reaper-sdk_SOURCE_DIR}/WDL"
+        CREATE_LINK
+            "${wdl_SOURCE_DIR}/WDL"
+            "${reaper-sdk_SOURCE_DIR}/WDL"
         SYMBOLIC
     )
 endif()
 
 add_library(reaper-sdk IMPORTED INTERFACE)
-target_include_directories(
-    reaper-sdk
-    SYSTEM
-    INTERFACE ${reaper-sdk_SOURCE_DIR}/sdk
-)
+target_include_directories(reaper-sdk SYSTEM INTERFACE ${reaper-sdk_SOURCE_DIR}/sdk)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -101,17 +107,15 @@ add_library(${PROJECT_NAME}_lib STATIC)
 add_library(${PROJECT_NAME} SHARED)
 add_subdirectory(src)
 
-configure_file(
-    "${PROJECT_SOURCE_DIR}/config.h.in"
-    "${PROJECT_BINARY_DIR}/config.h"
-)
+configure_file("${PROJECT_SOURCE_DIR}/config.h.in" "${PROJECT_BINARY_DIR}/config.h")
 
-target_include_directories(
+target_include_directories(${PROJECT_NAME}_lib PUBLIC ${PROJECT_SOURCE_DIR}/src PRIVATE ${PROJECT_BINARY_DIR})
+target_link_libraries(
     ${PROJECT_NAME}_lib
-    PUBLIC ${PROJECT_SOURCE_DIR}/src
-    PRIVATE ${PROJECT_BINARY_DIR}
+    PUBLIC
+        reaper-sdk
+        Ableton::Link
 )
-target_link_libraries(${PROJECT_NAME}_lib PUBLIC reaper-sdk Ableton::Link)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
 
 # main.cpp imports the REAPER API functions that the sources use.
@@ -125,11 +129,11 @@ list(FILTER _reaper_api_users EXCLUDE REGEX "_test\\.cpp$|/testing/")
 set(_reaper_sdk_header "${reaper-sdk_SOURCE_DIR}/sdk/reaper_plugin_functions.h")
 set(_reaper_api_wants "${PROJECT_BINARY_DIR}/generated/reaper_api_wants.h")
 add_custom_command(
-    OUTPUT "${_reaper_api_wants}"
+    OUTPUT
+        "${_reaper_api_wants}"
     COMMAND
-        ${CMAKE_COMMAND} "-DSDK_HEADER=${_reaper_sdk_header}"
-        "-DSOURCES=${_reaper_api_users}" "-DOUTPUT=${_reaper_api_wants}" -P
-        "${PROJECT_SOURCE_DIR}/cmake/reaper-api-wants.cmake"
+        ${CMAKE_COMMAND} "-DSDK_HEADER=${_reaper_sdk_header}" "-DSOURCES=${_reaper_api_users}"
+        "-DOUTPUT=${_reaper_api_wants}" -P "${PROJECT_SOURCE_DIR}/cmake/reaper-api-wants.cmake"
     DEPENDS
         ${_reaper_api_users}
         "${_reaper_sdk_header}"
@@ -142,7 +146,10 @@ target_sources(${PROJECT_NAME}_lib PRIVATE "${_reaper_api_wants}")
 target_include_directories(${PROJECT_NAME}_lib PUBLIC "${PROJECT_BINARY_DIR}/generated")
 
 include(CTest)
-set(OWNED_TARGETS ${PROJECT_NAME}_lib ${PROJECT_NAME})
+set(OWNED_TARGETS
+    ${PROJECT_NAME}_lib
+    ${PROJECT_NAME}
+)
 if(BUILD_TESTING)
     FetchContent_Declare(
         googletest
@@ -166,11 +173,15 @@ if(BUILD_TESTING)
     # Link-time optimization would call the real SetTimer instead of the fake one.
     set_source_files_properties(
         src/testing/fake_reaper.cpp
-        PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/GL->"
+        PROPERTIES
+            COMPILE_OPTIONS
+                "$<$<CXX_COMPILER_ID:MSVC>:/GL->"
     )
     target_link_libraries(
         ${PROJECT_NAME}_tests
-        PRIVATE ${PROJECT_NAME}_lib GTest::gtest_main
+        PRIVATE
+            ${PROJECT_NAME}_lib
+            GTest::gtest_main
     )
     include(GoogleTest)
     gtest_discover_tests(${PROJECT_NAME}_tests DISCOVERY_MODE PRE_TEST)
@@ -265,23 +276,19 @@ set_target_properties(
     PROPERTIES
         PREFIX
             "" # disable the "lib" prefix
-        OUTPUT_NAME "reaper_${PROJECT_NAME}-${ARCH_NAME}"
+        OUTPUT_NAME
+            "reaper_${PROJECT_NAME}-${ARCH_NAME}"
 )
 
 set(REAPER_USER_PLUGINS "UserPlugins")
 install(
-    TARGETS ${PROJECT_NAME}
+    TARGETS
+        ${PROJECT_NAME}
     RUNTIME
-        DESTINATION
-            "${REAPER_USER_PLUGINS}" # Windows .dll
+        DESTINATION "${REAPER_USER_PLUGINS}" # Windows .dll
     LIBRARY
-        DESTINATION
-            "${REAPER_USER_PLUGINS}" # Linux .so/macOS .dylib
+        DESTINATION "${REAPER_USER_PLUGINS}" # Linux .so/macOS .dylib
 )
 if(WIN32)
-    install(
-        FILES $<TARGET_PDB_FILE:${PROJECT_NAME}>
-        DESTINATION "${REAPER_USER_PLUGINS}"
-        OPTIONAL
-    )
+    install(FILES $<TARGET_PDB_FILE:${PROJECT_NAME}> DESTINATION "${REAPER_USER_PLUGINS}" OPTIONAL)
 endif()

@@ -60,8 +60,12 @@ TEST(BufferTimingTest, NeverMixesTwoBuffers)
     int mixed = 0;
     BufferTiming timing = {};
     while (feed.read(&timing) < (unsigned)BUFFER_COUNT)
+    {
         if (timing.sampleRate != timing.length * 2. || timing.startTime != timing.length * 3.)
+        {
             mixed++;
+        }
+    }
     audio.join();
     EXPECT_EQ(mixed, 0);
     EXPECT_EQ(feed.read(&timing), (unsigned)BUFFER_COUNT);

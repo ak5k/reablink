@@ -4,12 +4,7 @@ endif()
 
 find_package(WDL REQUIRED)
 
-find_path(
-    SWELL_INCLUDE_DIR
-    NAMES swell/swell.h
-    PATHS ${WDL_DIR}
-    NO_DEFAULT_PATH
-)
+find_path(SWELL_INCLUDE_DIR NAMES swell/swell.h PATHS ${WDL_DIR} NO_DEFAULT_PATH)
 mark_as_advanced(SWELL_INCLUDE_DIR)
 
 set(SWELL_DIR "${SWELL_INCLUDE_DIR}/swell")
@@ -17,10 +12,7 @@ set(SWELL_DIR "${SWELL_INCLUDE_DIR}/swell")
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(SWELL REQUIRED_VARS SWELL_DIR)
 
-add_library(
-    swell
-    ${SWELL_DIR}/swell-modstub$<IF:$<BOOL:${APPLE}>,.mm,-generic.cpp>
-)
+add_library(swell ${SWELL_DIR}/swell-modstub$<IF:$<BOOL:${APPLE}>,.mm,-generic.cpp>)
 
 if(APPLE)
     find_library(APPKIT AppKit)

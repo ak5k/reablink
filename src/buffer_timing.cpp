@@ -28,7 +28,9 @@ unsigned BufferTimingFeed::read(BufferTiming* timing) const
         timing->sampleRate = slot.sampleRate;
         timing->startTime = slot.startTime;
         if (mBegun == number)
+        {
             return number;
+        }
     }
 }
 

@@ -8,7 +8,12 @@ string(
     _functions
     "${_sdk_header}"
 )
-list(TRANSFORM _functions REPLACE "^REAPERAPI_WANT_" "")
+list(
+    TRANSFORM _functions
+    REPLACE
+        "^REAPERAPI_WANT_"
+        ""
+)
 list(REMOVE_DUPLICATES _functions)
 if(NOT _functions)
     message(FATAL_ERROR "There are no REAPER API functions in ${SDK_HEADER}.")
@@ -19,8 +24,17 @@ endif()
 set(_words "")
 foreach(_source IN LISTS SOURCES)
     file(READ "${_source}" _text)
-    string(REGEX REPLACE "\"([^\"\\\n]|\\\\.)*\"|//[^\n]*" " " _text "${_text}")
-    string(REGEX MATCHALL "[A-Za-z_][A-Za-z0-9_]*" _source_words "${_text}")
+    string(
+        REGEX REPLACE "\"([^\"\\\n]|\\\\.)*\"|//[^\n]*"
+        " "
+        _text
+        "${_text}"
+    )
+    string(
+        REGEX MATCHALL "[A-Za-z_][A-Za-z0-9_]*"
+        _source_words
+        "${_text}"
+    )
     list(APPEND _words ${_source_words})
 endforeach()
 

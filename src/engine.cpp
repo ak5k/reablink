@@ -106,6 +106,7 @@ static ActiveTempo GetActiveTempo(ReaProject* project, double time)
     tempo.markerBpm = tempo.bpm;
     tempo.index = FindTempoTimeSigMarker(project, time);
     if (tempo.index >= 0)
+    {
         GetTempoTimeSigMarker(
             project,
             tempo.index,
@@ -117,6 +118,7 @@ static ActiveTempo GetActiveTempo(ReaProject* project, double time)
             &tempo.markerDenominator,
             &tempo.linear
         );
+    }
     if (tempo.markerNumerator <= 0 || tempo.markerDenominator <= 0) // REAPER reports -1/-1
     {
         tempo.markerNumerator = 0;
@@ -130,10 +132,15 @@ static bool SetActiveTempo(ReaProject* project, double time, double bpm)
 {
     ActiveTempo tempo = GetActiveTempo(project, time);
     if (IsSameTempo(tempo.bpm, bpm))
+    {
         return false;
+    }
     if (tempo.index < 0)
+    {
         SetCurrentBPM(project, bpm, false);
+    }
     else
+    {
         SetTempoTimeSigMarker(
             project,
             tempo.index,
@@ -145,6 +152,7 @@ static bool SetActiveTempo(ReaProject* project, double time, double bpm)
             tempo.markerDenominator,
             tempo.linear
         );
+    }
     return true;
 }
 
@@ -152,7 +160,9 @@ static bool DeleteTempoMarkerAt(ReaProject* project, double time)
 {
     ActiveTempo tempo = GetActiveTempo(project, time + MARKER_TIME_TOLERANCE);
     if (tempo.index < 0 || Differs(tempo.time, time, MARKER_TIME_TOLERANCE))
+    {
         return false;
+    }
     return DeleteTempoTimeSigMarker(project, tempo.index);
 }
 
@@ -161,23 +171,31 @@ static void DeletePrerollItem(ReaProject* project, double start, double end)
 {
     MediaTrack* track = GetTrack(project, 0);
     if (!track)
+    {
         return;
+    }
     for (int i = CountTrackMediaItems(track) - 1; i >= 0; i--)
     {
         MediaItem* item = GetTrackMediaItem(track, i);
         if (Differs(GetMediaItemInfo_Value(item, "D_POSITION"), start, MARKER_TIME_TOLERANCE)
             || Differs(GetMediaItemInfo_Value(item, "D_LENGTH"), end - start, MARKER_TIME_TOLERANCE)
             || CountTakes(item) != 1)
+        {
             continue;
+        }
         MediaItem_Take* take = GetActiveTake(item);
         int notes = 0;
         int controls = 0;
         int texts = 0;
         if (!take || !TakeIsMIDI(take))
+        {
             continue;
+        }
         MIDI_CountEvts(take, &notes, &controls, &texts);
         if (notes + controls + texts == 0)
+        {
             DeleteTrackMediaItem(track, item);
+        }
     }
 }
 
@@ -192,13 +210,19 @@ static void RemoveLaunchLeftovers(ReaProject* project)
         double end = 0.;
         const char* name = nullptr;
         if (!EnumProjectMarkers2(project, i, &isRegion, &start, &end, &name, nullptr) || !isRegion || !name)
+        {
             continue;
+        }
         bool isPreroll = strcmp(name, PREROLL_NAME) == 0;
         if (!isPreroll && strcmp(name, TARGET_NAME) != 0)
+        {
             continue;
+        }
         DeleteProjectMarkerByIndex(project, i);
         if (!isPreroll)
+        {
             continue;
+        }
         DeletePrerollItem(project, start, end);
         DeleteTempoMarkerAt(project, start);
     }
@@ -236,12 +260,16 @@ static bool IsSameSession(
 static bool IsInLastLoopBeat(double time)
 {
     if (GetSetRepeat(-1) != 1)
+    {
         return false;
+    }
     double start = 0.;
     double end = 0.;
     GetSet_LoopTimeRange(false, true, &start, &end, false);
     if (time <= start || time >= end)
+    {
         return false;
+    }
     double beat = TimeMap2_timeToBeats(nullptr, time, nullptr, nullptr, nullptr, nullptr);
     double endBeat = TimeMap2_timeToBeats(nullptr, end, nullptr, nullptr, nullptr, nullptr);
     return endBeat - beat < 1.;
@@ -275,7 +303,9 @@ void Engine::setLocalTempoPush(bool enabled)
 void Engine::setQuantum(double quantum)
 {
     if (!(quantum > 0.))
+    {
         return;
+    }
     mQuantum = quantum;
     mQuantumSet = true;
 }
@@ -324,13 +354,17 @@ double Engine::requestedTempo() const
 void Engine::followSessionTempo()
 {
     if (mPuppet) // otherwise it would wait for a later Puppet or Master
+    {
         mFollowSessionTempo = true;
+    }
 }
 
 void Engine::setPuppet(bool enabled)
 {
     if (!enabled && mPuppet)
+    {
         release();
+    }
     mPuppet = enabled;
 }
 
@@ -343,7 +377,9 @@ void Engine::release()
 {
     updateProject();
     if (mPlaying)
+    {
         finishPlaying();
+    }
     mBackgroundProject = nullptr;
     mHostWasPlaying = false;
     mTempoKnown = false;
@@ -362,9 +398,13 @@ void Engine::updateProject()
 {
     ReaProject* project = EnumProjects(-1, nullptr, 0);
     if (project == mProject && !mProjectReplaced)
+    {
         return;
+    }
     if (project != mProject && mPlaying)
+    {
         leaveProject();
+    }
     mProject = project;
     mProjectReplaced = false;
     mLaunchStage = LAUNCH_NONE;
@@ -383,10 +423,14 @@ void Engine::leaveProject()
     {
         abortLaunch();
         if (mPlayRateChanged && Master_GetPlayRate(mProject) != mUserPlayRate)
+        {
             SetPlayRateInTab(mProject, mUserPlayRate);
+        }
     }
     if (mHostWasPlaying)
+    {
         mBackgroundProject = mProject;
+    }
     mHostWasPlaying = false;
     mCorrecting = false;
     mPlaying = false;
@@ -406,12 +450,16 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
     updateProject();
 
     if (mTransportRequest != REQUEST_NONE)
+    {
         session->setIsPlaying(mTransportRequest == REQUEST_START, input.hostTime);
+    }
     mTransportRequest = mTransportRequest == REQUEST_STOP_THEN_START ? REQUEST_START : REQUEST_NONE;
     double requestedTempo = mRequestedTempo;
     mRequestedTempo = 0.;
     if (requestedTempo > 0.)
+    {
         session->setTempo(requestedTempo, input.hostTime);
+    }
 
     if (!mPuppet)
     {
@@ -422,17 +470,25 @@ void Engine::update(const TickInput& input, ableton::Link::SessionState* session
     bool followsSession = mFollowSessionTempo || requestedTempo > 0.;
     mFollowSessionTempo = false;
     if (followsSession)
+    {
         mTempoPending = true;
+    }
     updateTransport(input, session);
     if (!isPositionValid(input))
+    {
         return;
+    }
     double position = GetHostPosition(input);
     ActiveTempo tempo = GetActiveTempo(nullptr, position);
     if (mLaunchStage == LAUNCH_NONE)
+    {
         updateQuantum(tempo);
+    }
     syncTempo(position, tempo, input, session);
     if (mPlaying)
+    {
         syncPhase(input, session);
+    }
 
     mTickCount++;
     if (mTempoMapChanged && mTickCount % TIMELINE_UPDATE_TICKS == 0)
@@ -448,19 +504,27 @@ bool Engine::shouldPlay(const TickInput& input, const ableton::Link::SessionStat
 {
     bool isPlaying = session->isPlaying();
     if (isPlaying == (mPlaying || mBackgroundProject))
+    {
         return isPlaying;
+    }
     std::chrono::microseconds time = session->timeForIsPlaying();
     if ((time - input.hostTime).count() / 1.0e6 > MIN_AWAITED_TIME)
+    {
         mAwaitedTime = time;
+    }
     if (time != mAwaitedTime)
+    {
         return isPlaying;
+    }
 
     if (isPlaying && IsLaunchQuantized(input.numPeers))
     {
         double quantum = mQuantum;
         double countIn = session->phaseAtTime(time, quantum);
         if (countIn < QUANTUM_TOLERANCE)
+        {
             countIn = quantum;
+        }
         time -= std::chrono::microseconds(llround(countIn * 60.0e6 / session->tempo()));
     }
     return input.hostTime >= time ? isPlaying : !isPlaying;
@@ -473,16 +537,24 @@ void Engine::updateTransport(const TickInput& input, ableton::Link::SessionState
 
     bool takesOver = hostPlaying && mBackgroundProject && mBackgroundProject != mProject;
     if (hostPlaying)
+    {
         mBackgroundProject = nullptr;
+    }
     if (mBackgroundProject)
     {
         bool isBackgroundPlaying = IsPlayingInTab(mBackgroundProject);
         if (shouldHostPlay && isBackgroundPlaying)
+        {
             return;
+        }
         if (shouldHostPlay)
+        {
             session->setIsPlaying(false, input.hostTime);
+        }
         else if (isBackgroundPlaying)
+        {
             OnStopButtonEx(mBackgroundProject);
+        }
         mBackgroundProject = nullptr;
         shouldHostPlay = false;
     }
@@ -556,7 +628,9 @@ void Engine::finishPlaying()
 {
     abortLaunch();
     if (mPlayRateChanged)
+    {
         CSurf_OnPlayRateChange(mUserPlayRate);
+    }
     mPlayRateChanged = false;
     mCorrecting = false;
     mPlaying = false;
@@ -577,9 +651,13 @@ void Engine::launch(const TickInput& input, ableton::Link::SessionState* session
     beginPlaying(input);
     mTempoKnown = false; // the cursor may have moved to another tempo
     if (IsLaunchQuantized(input.numPeers))
+    {
         preparePreroll(input, session);
+    }
     else
+    {
         startTransport(input);
+    }
 }
 
 // Quantized launch: play the rest of the session's current quantum in a temporary region after the
@@ -598,7 +676,9 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
     bool isLeading = mMaster && !mTempoPending;
     double rate = masterRate();
     if (isLeading)
+    {
         pushTempo(GetActiveTempo(nullptr, GetLaunchTarget()).bpm * rate, input, session);
+    }
     double bpm = session->tempo() / rate;
     mPrerollQuantum = mQuantum;
     mPrerollBeatTime = 60. / session->tempo();
@@ -606,7 +686,9 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
 
     // A tempo change moves the measures after it, so find the target again.
     if (!isLeading)
+    {
         SetActiveTempo(nullptr, GetLaunchTarget(), bpm);
+    }
     double target = GetLaunchTarget();
     ActiveTempo targetTempo = GetActiveTempo(nullptr, target);
     mTargetStart = target;
@@ -619,7 +701,9 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
     mPrerollRegion = AddProjectMarker2(nullptr, true, start, start + regionLength, PREROLL_NAME, -1, 0);
     MediaTrack* track = GetTrack(nullptr, 0);
     if (track) // the item keeps REAPER from stopping at the end of the project
+    {
         mPrerollItem = CreateNewMIDIItemInProj(track, start, start + regionLength, nullptr);
+    }
     mPrerollStart = start;
     PreventUIRefresh(-3);
 
@@ -639,10 +723,14 @@ void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* s
     double elapsedTime = session->phaseAtTime(heardTime, mPrerollQuantum) * mPrerollBeatTime;
     double remainingTime = mPrerollQuantum * mPrerollBeatTime - elapsedTime;
     if (remainingTime < MIN_COUNT_IN_TIME && mPrerollQuantum * mPrerollBeatTime > 2. * MIN_COUNT_IN_TIME)
+    {
         return; // too late to queue the jump, so start with the next quantum
+    }
 
     if (!mMaster && Master_GetPlayRate(nullptr) != 1.)
+    {
         setPlayRate(1.); // the count-in runs at the session's speed
+    }
     SetEditCurPos(mPrerollStart + (elapsedTime + mLaunchOffset) * masterRate(), false, false);
     startTransport(input);
     mLaunchStage = LAUNCH_STARTED;
@@ -658,7 +746,9 @@ void Engine::updateLaunch(const TickInput& input, ableton::Link::SessionState* s
     {
         // REAPER jumps at once when the play position is not in a region yet, or not any more.
         if (!isPositionValid(input) || input.playPosition < mPrerollStart)
+        {
             return;
+        }
         GoToRegion(nullptr, mTargetRegion, false);
         mLaunchStage = LAUNCH_QUEUED;
     }
@@ -670,11 +760,15 @@ void Engine::updateLaunch(const TickInput& input, ableton::Link::SessionState* s
         GetLastMarkerAndCurRegion(nullptr, input.playPosition, nullptr, &index);
         int id = 0;
         if (index >= 0)
+        {
             EnumProjectMarkers2(nullptr, index, nullptr, nullptr, nullptr, nullptr, &id);
+        }
         // A tick can come after the target region, and a tempo edit can move the pre-roll region.
         bool isPastTarget = input.playPosition < mPrerollStart && (index < 0 || id != mPrerollRegion);
         if (isPastTarget || (index >= 0 && id == mTargetRegion))
+        {
             removePreroll();
+        }
     }
 }
 
@@ -682,18 +776,24 @@ void Engine::updateLaunch(const TickInput& input, ableton::Link::SessionState* s
 void Engine::abortLaunch()
 {
     if (mLaunchStage == LAUNCH_NONE)
+    {
         return;
+    }
     bool isCountingIn = mLaunchStage != LAUNCH_PREPARED;
     removePreroll();
     if (isCountingIn)
+    {
         SetEditCurPos2(mProject, mTargetStart, false, true);
+    }
 }
 
 void Engine::removePreroll()
 {
     PreventUIRefresh(3);
     if (mPrerollItem && ValidatePtr2(mProject, mPrerollItem, "MediaItem*"))
+    {
         DeleteTrackMediaItem(GetMediaItem_Track(mPrerollItem), mPrerollItem);
+    }
     mPrerollItem = nullptr;
 
     if (DeleteTempoMarkerAt(mProject, mPrerollStart))
@@ -723,12 +823,16 @@ void Engine::removePreroll()
 void Engine::updateQuantum(const ActiveTempo& tempo)
 {
     if (tempo.numerator == mNumerator && tempo.denominator == mDenominator)
+    {
         return;
+    }
     bool isFirst = mDenominator == 0;
     mNumerator = tempo.numerator;
     mDenominator = tempo.denominator;
     if (isFirst && mQuantumSet)
+    {
         return;
+    }
     mQuantum = 4. * tempo.numerator / tempo.denominator;
     mQuantumSet = false;
 }
@@ -737,7 +841,9 @@ void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::Sessio
 {
     bpm = ClampToLinkRange(bpm);
     if (mLocalTempoPush && !IsSameTempo(bpm, session->tempo()))
+    {
         session->setTempo(bpm, input.hostTime);
+    }
 }
 
 // Whichever side changed since the last tick passes its tempo to the other. While REAPER is stopped,
@@ -753,15 +859,21 @@ void Engine::syncTempo(double position, ActiveTempo host, const TickInput& input
     double rate = isInLaunch && !mMaster ? mMasterRate : masterRate();
     // A stopped Puppet that was Master keeps its tempo and play rate.
     if (Differs(rate, mMasterRate, PLAY_RATE_TOLERANCE) && (mMaster || mPlaying))
+    {
         mTempoKnown = false;
+    }
 
     // Without peers there is no session to join, so REAPER's tempo wins at first.
     bool sessionChanged = mTempoKnown ? !IsSameTempo(session->tempo(), mSessionTempo) : input.numPeers > 0;
     bool hostChanged = !mTempoKnown || mStartedLocally;
     if (!hostChanged && mPlaying)
+    {
         hostChanged = Differs(host.bpm, mHostTempo, TEMPO_TOLERANCE);
+    }
     else if (!hostChanged && (host.index == mMarkerIndex || position == mTempoPosition))
+    {
         hostChanged = Differs(host.markerBpm, mMarkerTempo, TEMPO_TOLERANCE);
+    }
 
     if (mTempoPending || (sessionChanged && !mMaster))
     {
@@ -791,7 +903,9 @@ void Engine::syncTempo(double position, ActiveTempo host, const TickInput& input
 void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* session)
 {
     if (!input.isPlayPositionCurrent)
+    {
         return;
+    }
 
     double position = input.playPosition;
     int measure = 0;
@@ -839,11 +953,15 @@ void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* sess
     double sample = phaseOffset * 60. / session->tempo() * beatLength;
 
     if (jumped || isJump(sample, input.now))
+    {
         restartMeasurement();
+    }
     mPhaseOffsets.add(sample);
     mTimelineOffset = mPhaseOffsets.average();
     if (mLaunchStage != LAUNCH_NONE)
+    {
         return;
+    }
 
     if (isLeading)
     {
@@ -853,13 +971,17 @@ void Engine::syncPhase(const TickInput& input, ableton::Link::SessionState* sess
         leadPhase(quarterNotes + std::remainder(phase - quarterNotes, measureLength * beatLength), input, session);
     }
     else if (GetToggleCommandState(ACTION_EXTERNAL_TIMECODE_SYNC) == 0)
+    {
         followPhase(input);
+    }
 }
 
 double Engine::expectedPhaseOffset(std::chrono::microseconds now)
 {
     if (!mCorrecting)
+    {
         return mPhaseOffsets.average();
+    }
     double elapsed = (now - mCorrectionStart).count() / 1.0e6;
     return mCorrectionOffset + mRateCorrection * elapsed;
 }
@@ -868,9 +990,13 @@ double Engine::expectedPhaseOffset(std::chrono::microseconds now)
 bool Engine::isJump(double sample, std::chrono::microseconds now)
 {
     if (mPhaseOffsets.count() > 0 && Differs(sample, expectedPhaseOffset(now), JUMP_TOLERANCE))
+    {
         mUnexpectedSamples++;
+    }
     else
+    {
         mUnexpectedSamples = 0;
+    }
     return mUnexpectedSamples >= JUMP_SAMPLES;
 }
 
@@ -879,16 +1005,22 @@ void Engine::restartMeasurement()
     mPhaseOffsets.clear();
     mUnexpectedSamples = 0;
     if (mCorrecting)
+    {
         setPlayRate(1.);
+    }
     mCorrecting = false;
 }
 
 void Engine::leadPhase(double beats, const TickInput& input, ableton::Link::SessionState* session)
 {
     if (mCorrecting) // Master was turned on meanwhile
+    {
         restartMeasurement();
+    }
     if (mPhaseOffsets.count() < MIN_LEAD_SAMPLES || std::fabs(mTimelineOffset) <= PHASE_TOLERANCE)
+    {
         return;
+    }
     session->forceBeatAtTime(beats, input.hostTime, mQuantum);
     restartMeasurement();
 }
@@ -900,7 +1032,9 @@ void Engine::followPhase(const TickInput& input)
     if (mCorrecting)
     {
         if (input.now >= mCorrectionEnd)
+        {
             restartMeasurement();
+        }
         return;
     }
     if (Master_GetPlayRate(nullptr) != 1.)
@@ -911,7 +1045,9 @@ void Engine::followPhase(const TickInput& input)
     }
     double offset = mTimelineOffset;
     if (mPhaseOffsets.count() < MIN_FOLLOW_SAMPLES || std::fabs(offset) <= PHASE_TOLERANCE)
+    {
         return;
+    }
 
     double correction = std::min(std::fabs(offset) / CORRECTION_TIME, MAX_RATE_CORRECTION);
     mRateCorrection = offset > 0. ? -correction : correction;

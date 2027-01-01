@@ -152,7 +152,9 @@ TEST_F(ApiTest, VersionDoesNotDependOnTheDecimalSeparator)
     double version = get<double()>("GetVersion")();
     EXPECT_GT(version, 0.) << "The build found no version tag.";
     if (!setlocale(LC_NUMERIC, "fi-FI") && !setlocale(LC_NUMERIC, "fi_FI.UTF-8"))
+    {
         GTEST_SKIP() << "This system has no locale with a decimal comma.";
+    }
     double versionWithComma = get<double()>("GetVersion")();
     setlocale(LC_NUMERIC, "C");
     EXPECT_EQ(versionWithComma, version);
@@ -207,7 +209,9 @@ static double RunMessagesInTick()
 {
     tickCount++;
     if (tickCount == 1)
+    {
         RunTimer();
+    }
     return 0.;
 }
 
@@ -248,7 +252,9 @@ TEST_F(ApiTest, NoStartOrStopGetsLostWhenTheyComeAtOnce)
         bool isPlaying = i % 2 == 0;
         setPlaying(isPlaying, 1.);
         if (getPlaying() != isPlaying)
+        {
             lostCount++;
+        }
     }
     EXPECT_EQ(lostCount, 0);
 }
@@ -502,7 +508,9 @@ TEST_F(ApiTest, TempoCommandsOfAnActionAddUp)
     EXPECT_NEAR(waitForTempo(141.), 141., 1e-3);
 
     for (int i = 0; i < 20; i++)
+    {
         runCommand(41136); // down by 10, to Link's lowest tempo
+    }
     runCommand(41135);
     RunTimer();
     EXPECT_NEAR(waitForTempo(30.), 30., 1e-3);
@@ -667,9 +675,13 @@ TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
     }
     get<void(bool, double)>("SetPlaying")(true, 1.);
     for (double number : oddNumbers)
+    {
         get<void(double, double)>("SetBeatAtStartPlayingTimeRequest")(number, 4.);
+    }
     for (double quantum : oddQuantums)
+    {
         get<void(double, double)>("SetBeatAtStartPlayingTimeRequest")(1., quantum);
+    }
     EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(10., 4.), beat);
 }
 
