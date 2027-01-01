@@ -4,16 +4,23 @@
 
 #include <stdio.h>
 
+// The build generates this list of the REAPER API functions that the sources use.
+#include "reaper_api_wants.h"
+#define REAPERAPI_MINIMAL
 #define REAPERAPI_IMPLEMENT
 #include <reaper_plugin_functions.h>
 
-#define REQUIRED_API(name) {(void**)&name, #name}
+// Globals, since REAPERAPI_LoadAPI passes only a name to its callback and returns only the number of failures.
+static void* (*getReaperFunction)(const char*) = nullptr;
+static const char* missingFunction = nullptr;
 
-struct ApiImport
+static void* ImportFunction(const char* name)
 {
-    void** pointer;
-    const char* name;
-};
+    void* function = getReaperFunction(name);
+    if (!function && !missingFunction)
+        missingFunction = name;
+    return function;
+}
 
 static bool isInitialized{false};
 
@@ -22,82 +29,21 @@ static bool LoadApi(void* (*getFunction)(const char*))
     if (!getFunction)
         return false;
 
-    // reaperapi-funcs.sh lists the functions that the sources use.
-    const ApiImport imports[] = {
-        REQUIRED_API(AddProjectMarker2),
-        REQUIRED_API(Audio_IsRunning),
-        REQUIRED_API(Audio_RegHardwareHook),
-        REQUIRED_API(CSurf_OnPlayRateChange),
-        REQUIRED_API(CountProjectMarkers),
-        REQUIRED_API(CountTakes),
-        REQUIRED_API(CountTempoTimeSigMarkers),
-        REQUIRED_API(CountTrackMediaItems),
-        REQUIRED_API(CreateNewMIDIItemInProj),
-        REQUIRED_API(DeleteProjectMarker),
-        REQUIRED_API(DeleteProjectMarkerByIndex),
-        REQUIRED_API(DeleteTempoTimeSigMarker),
-        REQUIRED_API(DeleteTrackMediaItem),
-        REQUIRED_API(EnumProjectMarkers2),
-        REQUIRED_API(EnumProjects),
-        REQUIRED_API(FindTempoTimeSigMarker),
-        REQUIRED_API(GetActiveTake),
-        REQUIRED_API(GetCursorPosition),
-        REQUIRED_API(GetLastMarkerAndCurRegion),
-        REQUIRED_API(GetMediaItemInfo_Value),
-        REQUIRED_API(GetMediaItem_Track),
-        REQUIRED_API(GetOutputLatency),
-        REQUIRED_API(GetPlayPosition2),
-        REQUIRED_API(GetPlayState),
-        REQUIRED_API(GetPlayStateEx),
-        REQUIRED_API(GetProjectLength),
-        REQUIRED_API(GetSetRepeat),
-        REQUIRED_API(GetSet_LoopTimeRange),
-        REQUIRED_API(GetTempoTimeSigMarker),
-        REQUIRED_API(GetToggleCommandState),
-        REQUIRED_API(GetTrack),
-        REQUIRED_API(GetTrackMediaItem),
-        REQUIRED_API(GoToRegion),
-        REQUIRED_API(MIDI_CountEvts),
-        REQUIRED_API(Master_GetPlayRate),
-        REQUIRED_API(Master_GetTempo),
-        REQUIRED_API(OnPlayButton),
-        REQUIRED_API(OnStopButton),
-        REQUIRED_API(OnStopButtonEx),
-        REQUIRED_API(PreventUIRefresh),
-        REQUIRED_API(SelectProjectInstance),
-        REQUIRED_API(SetCurrentBPM),
-        REQUIRED_API(SetEditCurPos),
-        REQUIRED_API(SetEditCurPos2),
-        REQUIRED_API(SetTempoTimeSigMarker),
-        REQUIRED_API(ShowConsoleMsg),
-        REQUIRED_API(TakeIsMIDI),
-        REQUIRED_API(TimeMap2_beatsToTime),
-        REQUIRED_API(TimeMap2_timeToBeats),
-        REQUIRED_API(TimeMap2_timeToQN),
-        REQUIRED_API(TimeMap_GetTimeSigAtTime),
-        REQUIRED_API(UpdateTimeline),
-        REQUIRED_API(ValidatePtr2),
-        REQUIRED_API(plugin_register),
-    };
-
-    for (const ApiImport& import : imports)
+    getReaperFunction = getFunction;
+    missingFunction = nullptr;
+    if (REAPERAPI_LoadAPI(ImportFunction) != 0)
     {
-        *import.pointer = getFunction(import.name);
-        if (!*import.pointer)
-        {
-            char message[256] = {};
-            snprintf(
-                message,
-                sizeof message,
-                "ReaBlink needs a newer REAPER: this one has no function %s\n",
-                import.name
-            );
-            fputs(message, stderr);
-            *(void**)&ShowConsoleMsg = getFunction("ShowConsoleMsg");
-            if (ShowConsoleMsg)
-                ShowConsoleMsg(message);
-            return false;
-        }
+        char message[256] = {};
+        snprintf(
+            message,
+            sizeof message,
+            "ReaBlink needs a newer REAPER: this one has no function %s\n",
+            missingFunction
+        );
+        fputs(message, stderr);
+        if (ShowConsoleMsg)
+            ShowConsoleMsg(message);
+        return false;
     }
     return true;
 }

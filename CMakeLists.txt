@@ -114,6 +114,33 @@ target_include_directories(
 target_link_libraries(${PROJECT_NAME}_lib PUBLIC reaper-sdk Ableton::Link)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
 
+# main.cpp imports the REAPER API functions that the sources use.
+file(
+    GLOB_RECURSE _reaper_api_users
+    CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/*.cpp"
+    "${PROJECT_SOURCE_DIR}/src/*.hpp"
+)
+list(FILTER _reaper_api_users EXCLUDE REGEX "_test\\.cpp$|/testing/")
+set(_reaper_sdk_header "${reaper-sdk_SOURCE_DIR}/sdk/reaper_plugin_functions.h")
+set(_reaper_api_wants "${PROJECT_BINARY_DIR}/generated/reaper_api_wants.h")
+add_custom_command(
+    OUTPUT "${_reaper_api_wants}"
+    COMMAND
+        ${CMAKE_COMMAND} "-DSDK_HEADER=${_reaper_sdk_header}"
+        "-DSOURCES=${_reaper_api_users}" "-DOUTPUT=${_reaper_api_wants}" -P
+        "${PROJECT_SOURCE_DIR}/cmake/reaper-api-wants.cmake"
+    DEPENDS
+        ${_reaper_api_users}
+        "${_reaper_sdk_header}"
+        "${PROJECT_SOURCE_DIR}/cmake/reaper-api-wants.cmake"
+    COMMENT "Finding the REAPER API functions in use..."
+    VERBATIM
+)
+# In the library, so that the header exists before the plug-in compiles main.cpp.
+target_sources(${PROJECT_NAME}_lib PRIVATE "${_reaper_api_wants}")
+target_include_directories(${PROJECT_NAME}_lib PUBLIC "${PROJECT_BINARY_DIR}/generated")
+
 include(CTest)
 set(OWNED_TARGETS ${PROJECT_NAME}_lib ${PROJECT_NAME})
 if(BUILD_TESTING)
