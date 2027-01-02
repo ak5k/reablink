@@ -1004,7 +1004,7 @@ struct ApiFunction
      "-APIvararg_Blink_" #name, \
      (void*)(name),             \
      (void*)defstring_##name,   \
-     (void*)&ReaScript::Call<&(name)>}
+     (void*)REASCRIPT_CALL(name)}
 
 static const ApiFunction API_FUNCTIONS[] = {
     API_FUNCTION(GetTimelineOffset),
