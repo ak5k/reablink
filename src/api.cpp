@@ -18,12 +18,13 @@
 
 // Limits for the numbers that scripts pass
 #define MAX_POSITION 1e10 // seconds or beats, so that Link's 64 bit microseconds and microbeats don't overflow
+#define MAX_TEMPO    1e10 // BPM, either sign; Link limits it further, to 20 to 999
 #define MIN_QUANTUM  1e-6 // beats, Link's resolution
 #define MAX_QUANTUM  1e4  // beats; REAPER's longest measure, 255/1, has 1020
 
 // Ends of function descriptions
-#define IGNORES_BAD_NUMBERS  " Does nothing when a number is not finite or out of range."
-#define ZERO_FOR_BAD_NUMBERS " Returns 0 when a number is not finite or out of range."
+#define IGNORES_BAD_NUMBERS  " Does nothing when a number is out of range."
+#define ZERO_FOR_BAD_NUMBERS " Returns 0 when a number is out of range."
 
 namespace reablink
 {
@@ -98,6 +99,11 @@ static double MicrosToDouble(std::chrono::microseconds time)
 static bool IsPosition(double secondsOrBeats)
 {
     return std::fabs(secondsOrBeats) <= MAX_POSITION;
+}
+
+static bool IsTempo(double bpm)
+{
+    return std::fabs(bpm) <= MAX_TEMPO;
 }
 
 static bool IsQuantum(double quantum)
@@ -426,7 +432,7 @@ const char* defstring_GetTempo =
  */
 void SetTempoAtTime(double bpm, double time)
 {
-    if (!std::isfinite(bpm) || !IsPosition(time))
+    if (!IsTempo(bpm) || !IsPosition(time))
     {
         return;
     }

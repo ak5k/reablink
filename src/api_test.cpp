@@ -615,7 +615,7 @@ TEST_F(ApiTest, OddTemposChangeNothing)
     get<void(double)>("SetQuantum")(4.); // begins the session
     double tempo = get<double()>("GetTempo")();
     double infinity = std::numeric_limits<double>::infinity();
-    for (double number : {std::numeric_limits<double>::quiet_NaN(), infinity, -infinity})
+    for (double number : {std::numeric_limits<double>::quiet_NaN(), infinity, -infinity, 1e300, -1e300})
     {
         SCOPED_TRACE(number);
         get<void(double)>("SetTempo")(number);
@@ -628,7 +628,7 @@ TEST_F(ApiTest, TempoIsLimitedToLinksRange)
 {
     double tempos[][2] = {
         {5000., 999.},
-        {1e300, 999.},
+        {  1e9, 999.},
         {   1.,  20.},
         {   0.,  20.},
         {  -1.,  20.},
