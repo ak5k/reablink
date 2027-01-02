@@ -3,7 +3,7 @@
 #include "buffer_timing.hpp"
 #include "config.h"
 #include "engine.hpp"
-#include "reascript_vararg.hpp"
+#include <reascript_vararg.h>
 
 #include <WDL/wdltypes.h>
 #include <ableton/Link.hpp>
@@ -998,7 +998,7 @@ struct ApiFunction
      "-APIvararg_Blink_" #name, \
      (void*)(name),             \
      (void*)defstring_##name,   \
-     (void*)&InvokeReaScriptAPI<&(name)>}
+     (void*)&ReaScript::Call<&(name)>}
 
 static const ApiFunction API_FUNCTIONS[] = {
     API_FUNCTION(GetTimelineOffset),
