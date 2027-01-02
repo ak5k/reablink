@@ -29,3 +29,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(link)
 include(${link_SOURCE_DIR}/AbletonLinkConfig.cmake)
 target_link_libraries(${PROJECT_NAME}_lib PUBLIC Ableton::Link)
+if(APPLE)
+    # Asio otherwise uses thread-local variables, which macOS has only since 10.7.
+    target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ASIO_DISABLE_THREAD_KEYWORD_EXTENSION=1)
+endif()
