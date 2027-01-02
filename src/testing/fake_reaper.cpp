@@ -8,32 +8,9 @@
 
 #define REAPERAPI_IMPLEMENT
 #include <reaper_plugin_functions.h>
-
-#if defined(__has_feature)
-#if __has_feature(realtime_sanitizer)
-#include <sanitizer/rtsan_interface.h>
-#define ALLOW_BLOCKING __rtsan::ScopedDisabler allowBlocking;
-#endif
-#endif
-#ifndef ALLOW_BLOCKING
-#define ALLOW_BLOCKING
-#endif
+#include <realtime_check.h>
 
 FakeReaper fakeReaper;
-
-// The realtime sanitizer checks our code, not the fakes.
-template <auto function>
-struct Unchecked;
-
-template <typename Result, typename... Args, Result (*function)(Args...)>
-struct Unchecked<function>
-{
-    static Result call(Args... args)
-    {
-        ALLOW_BLOCKING
-        return function(args...);
-    }
-};
 
 static ReaProject* ToHandle(int projectId)
 {
@@ -824,7 +801,7 @@ void ResetFakeReaper()
     }
     fakeReaper = FakeReaper();
 
-#define FAKE(name) name = Unchecked<Fake##name>::call
+#define FAKE(name) name = WITHOUT_CHECK(Fake##name)
     FAKE(AddProjectMarker2);
     FAKE(Audio_IsRunning);
     FAKE(Audio_RegHardwareHook);

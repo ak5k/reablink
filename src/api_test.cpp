@@ -6,6 +6,7 @@
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 #include <gtest/gtest.h>
+#include <realtime_check.h>
 #include <chrono>
 #include <limits>
 #include <locale.h>
@@ -58,21 +59,6 @@ static const PublishedFunction PUBLISHED_FUNCTIONS[] = {
     {                       "StartStop",   "void",                          "",                                       ""},
 };
 
-// The audio callback runs under the realtime sanitizer in the rtsan build: no allocations, locks or waits.
-#if defined(__has_feature)
-#if __has_feature(realtime_sanitizer)
-#define REALTIME [[clang::nonblocking]]
-#endif
-#endif
-#ifndef REALTIME
-#define REALTIME
-#endif
-
-static void RunAudioHook(audio_hook_register_t* hook, bool isPost, int length) noexcept REALTIME
-{
-    hook->OnAudioBuffer(isPost, length, 48000., hook);
-}
-
 class ApiTest : public testing::Test
 {
 protected:
@@ -97,8 +83,8 @@ protected:
     {
         audio_hook_register_t* hook = fakeReaper.audioHook;
         ASSERT_NE(hook, nullptr);
-        RunAudioHook(hook, false, length);
-        RunAudioHook(hook, true, length);
+        hook->OnAudioBuffer(false, length, 48000., hook);
+        hook->OnAudioBuffer(true, length, 48000., hook);
     }
 
     static bool runCommand(int command)
@@ -266,7 +252,7 @@ TEST_F(ApiTest, DisablingInsideATickWaitsForItsEnd)
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
     get<void()>("StartStop")();
-    OnPlayButton = PlayAndDisable;
+    OnPlayButton = WITHOUT_CHECK(PlayAndDisable);
     RunTimer();
     EXPECT_FALSE(get<bool()>("GetEnabled")());
     EXPECT_FALSE(get<bool()>("GetPlaying")()); // the tick's session state must not come after the stop
@@ -279,7 +265,7 @@ TEST_F(ApiTest, TurningPuppetOffInsideATickWaitsForItsEnd)
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
     get<void()>("StartStop")();
-    OnPlayButton = PlayAndTurnPuppetOff;
+    OnPlayButton = WITHOUT_CHECK(PlayAndTurnPuppetOff);
     RunTimer();
     EXPECT_FALSE(get<bool()>("GetPuppet")());
 

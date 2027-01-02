@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <realtime_check.h>
 #include <memory>
 #include <WDL/wdltypes.h>
 #include <reaper_plugin_functions.h>
@@ -17,16 +18,7 @@ static const double TICK = 0.012;
 static const double BUFFER = 0.01;
 
 // Every tick runs under the realtime sanitizer in the rtsan build: no allocations, locks or waits.
-#if defined(__has_feature)
-#if __has_feature(realtime_sanitizer)
-#define REALTIME [[clang::nonblocking]]
-#endif
-#endif
-#ifndef REALTIME
-#define REALTIME
-#endif
-
-static bool Tick(Engine* engine, const TickInput& input, SessionState* session) noexcept REALTIME
+static bool Tick(Engine* engine, const TickInput& input, SessionState* session) REALTIME_CHECKED
 {
     return engine->tick(input, session);
 }
