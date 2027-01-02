@@ -41,7 +41,7 @@ double TrimmedAverage::average()
     {
         sum += mSorted[i];
     }
-    return sum / (count - 2 * quarter);
+    return sum / (count - (2 * quarter));
 }
 
 int TrimmedAverage::count() const

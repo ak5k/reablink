@@ -73,7 +73,7 @@ static UINT_PTR timerId{0};
 
 static BufferTimingFeed bufferTimingFeed; // written by the audio thread
 
-static const ableton::Link::Clock linkClock;
+static const ableton::Link::Clock LINK_CLOCK;
 
 static LinkSession* RequireLinkSession()
 {
@@ -127,7 +127,7 @@ static void CALLBACK OnTimer(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
     bool isPlayPositionCurrent = wasFinished && bufferTimingFeed.isLatestFinished(buffer);
 
     LinkSession* session = linkSession.get();
-    std::chrono::microseconds now = linkClock.micros();
+    std::chrono::microseconds now = LINK_CLOCK.micros();
     double bufferTime = timing.sampleRate > 0. ? timing.length / timing.sampleRate : 0.;
     double nextBufferTime = timing.startTime + bufferTime;
     if (Audio_IsRunning() == 0 || MicrosToDouble(now) - nextBufferTime >= MAX_LATE_BUFFERS * bufferTime)
@@ -165,7 +165,7 @@ static void OnAudioBuffer(bool isPost, int length, double sampleRate, audio_hook
     }
     else
     {
-        bufferTimingFeed.beginBuffer({length, sampleRate, linkClock.micros().count() / 1.0e6});
+        bufferTimingFeed.beginBuffer({length, sampleRate, LINK_CLOCK.micros().count() / 1.0e6});
     }
 }
 
@@ -271,8 +271,8 @@ const char* defstring_GetEnabled =
 // Link ignores a start or stop in the same microsecond as the one before, such as one that a tick has just committed.
 static void CommitStartStop(LinkSession* session, const ableton::Link::SessionState& state)
 {
-    std::chrono::microseconds now = linkClock.micros();
-    while (linkClock.micros() == now)
+    std::chrono::microseconds now = LINK_CLOCK.micros();
+    while (LINK_CLOCK.micros() == now)
     {
     }
     session->link.commitAppSessionState(state);
@@ -285,7 +285,7 @@ static void StopLocalSession(LinkSession* session)
     {
         return;
     }
-    state.setIsPlaying(false, linkClock.micros());
+    state.setIsPlaying(false, LINK_CLOCK.micros());
     CommitStartStop(session, state);
 }
 
@@ -392,7 +392,7 @@ const char* defstring_GetNumPeers =
  */
 double GetClockNow()
 {
-    return MicrosToDouble(linkClock.micros());
+    return MicrosToDouble(LINK_CLOCK.micros());
 }
 
 const char* defstring_GetClockNow =
@@ -807,6 +807,7 @@ const char* defstring_GetMaster =
     "bool\0\0\0"
     "Is Blink Master?";
 
+// NOLINTNEXTLINE(readability-non-const-parameter): the type is part of the published function
 void SetPuppet(bool enable, bool* localTempoPushEnabled = nullptr)
 {
     LinkSession* session = RequireLinkSession();
@@ -995,11 +996,11 @@ struct ApiFunction
     {"-API_Blink_" #name,       \
      "-APIdef_Blink_" #name,    \
      "-APIvararg_Blink_" #name, \
-     (void*)name,               \
+     (void*)(name),             \
      (void*)defstring_##name,   \
-     (void*)&InvokeReaScriptAPI<&name>}
+     (void*)&InvokeReaScriptAPI<&(name)>}
 
-static const ApiFunction apiFunctions[] = {
+static const ApiFunction API_FUNCTIONS[] = {
     API_FUNCTION(GetTimelineOffset),
     API_FUNCTION(SetLaunchOffset),
     API_FUNCTION(GetAudioBufferTimingInfo),
@@ -1044,7 +1045,7 @@ static void Register(const char* name, void* pointer)
 static void RegisterApi(bool isRegistering)
 {
     int skip = isRegistering ? 1 : 0;
-    for (const ApiFunction& api : apiFunctions)
+    for (const ApiFunction& api : API_FUNCTIONS)
     {
         Register(api.functionName + skip, api.function);
         Register(api.definitionName + skip, api.definition);

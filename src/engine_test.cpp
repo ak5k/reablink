@@ -88,11 +88,11 @@ protected:
         engine.setPuppet(true);
     }
 
-    void setTwoTempos()
+    static void setTwoTempos()
     {
         fakeReaper.markers = {
             {0., 120., 4, 4, false},
-            {8.,  90., 4, 4, false}
+            {8.,  90., 4, 4, false},
         };
     }
 
@@ -146,7 +146,7 @@ TEST_F(EngineTest, EnablingPuppetWhilePlayingDoesNotTouchTheTransport)
     run(3);
     EXPECT_EQ(fakeReaper.playState, 1);
     EXPECT_EQ(fakeReaper.playCount, 0);
-    EXPECT_NEAR(fakeReaper.playPosition, 3.3 + 3 * TICK + TICK, 1e-9);
+    EXPECT_NEAR(fakeReaper.playPosition, 3.3 + (3 * TICK) + TICK, 1e-9);
 }
 
 TEST_F(EngineTest, EnablingPuppetWhileBothPlayDoesNotRelaunch)
@@ -221,7 +221,7 @@ TEST_F(EngineTest, MovingTheCursorWhileStoppedDoesNotChangeTheSessionTempo)
 {
     fakeReaper.markers = {
         {0., 120., 4, 4, false},
-        {8.,  90., 4, 4, false}
+        {8.,  90., 4, 4, false},
     };
     followSession();
     fakeReaper.cursor = 9.;
@@ -233,7 +233,7 @@ TEST_F(EngineTest, PlayingIntoAnotherTempoReachesTheSession)
 {
     fakeReaper.markers = {
         {0., 120., 4, 4, false},
-        {2.,  90., 4, 4, false}
+        {2.,  90., 4, 4, false},
     };
     followSession();
     fakeReaper.playState = 1;
@@ -335,7 +335,7 @@ TEST_F(EngineTest, InsertingAMarkerAtTheCursorWhileStoppedReachesTheSession)
     followSession();
     run(3);
     fakeReaper.markers = {
-        {0., 100., 4, 4, false}
+        {0., 100., 4, 4, false},
     };
     run(1);
     EXPECT_NEAR(session->tempo(), 100., 1e-3);
@@ -355,7 +355,7 @@ TEST_F(EngineTest, SessionTempoChangesOnlyTheActiveMarker)
     fakeReaper.markers = {
         { 0., 120., 4, 4, false},
         { 8.,  90., 3, 4,  true},
-        {80.,  70., 4, 4, false}
+        {80.,  70., 4, 4, false},
     };
     fakeReaper.cursor = 8.;
     connect(1);
@@ -461,7 +461,7 @@ TEST_F(EngineTest, TempoRampSurvivesPlayback)
 {
     fakeReaper.markers = {
         {0., 120., 4, 4,  true},
-        {4.,  60., 4, 4, false}
+        {4.,  60., 4, 4, false},
     };
     followSession();
     fakeReaper.playState = 1;
@@ -515,7 +515,7 @@ TEST_F(EngineTest, ScriptedQuantumLastsUntilTheTimeSignatureChanges)
     run(3);
     EXPECT_EQ(engine.quantum(), 5.);
     fakeReaper.markers = {
-        {0., 120., 6, 8, false}
+        {0., 120., 6, 8, false},
     };
     run(1);
     EXPECT_EQ(engine.quantum(), 3.);
@@ -524,7 +524,7 @@ TEST_F(EngineTest, ScriptedQuantumLastsUntilTheTimeSignatureChanges)
 TEST_F(EngineTest, QuantumFollowsTheProjectByDefault)
 {
     fakeReaper.markers = {
-        {0., 120., 3, 4, false}
+        {0., 120., 3, 4, false},
     };
     run(1);
     EXPECT_EQ(engine.quantum(), 3.);
@@ -548,14 +548,14 @@ TEST_F(EngineTest, QuantizedLaunchCountsInFromTheSessionPhase)
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
     double preroll = fakeReaper.regions[1].start;
     EXPECT_NEAR(fakeReaper.regions[1].end - preroll, 2., 1e-6);
-    EXPECT_NEAR(fakeReaper.playPosition - preroll, 85 * TICK + BUFFER, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - preroll, (85 * TICK) + BUFFER, 1e-4);
 }
 
 TEST_F(EngineTest, QuantizedLaunchInSixEightCountsInQuarterNotes)
 {
     connect(1);
     fakeReaper.markers = {
-        {0., 120., 6, 8, false}
+        {0., 120., 6, 8, false},
     };
     followSession();
     run(82);
@@ -564,7 +564,7 @@ TEST_F(EngineTest, QuantizedLaunchInSixEightCountsInQuarterNotes)
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
     double preroll = fakeReaper.regions[1].start;
     EXPECT_NEAR(fakeReaper.regions[1].end - preroll, 1.5, 1e-6);
-    EXPECT_NEAR(fakeReaper.playPosition - preroll, 85 * TICK + BUFFER, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - preroll, (85 * TICK) + BUFFER, 1e-4);
 }
 
 TEST_F(EngineTest, IsLaunchingUntilTheLanding)
@@ -607,7 +607,7 @@ TEST_F(EngineTest, SlowPreparationDoesNotDelayTheLaunch)
     run(1);
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
     EXPECT_EQ(fakeReaper.playState, 1);
-    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, 3 * TICK + 0.04 + BUFFER, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, (3 * TICK) + 0.04 + BUFFER, 1e-4);
 }
 
 TEST_F(EngineTest, UsersPlayRateDoesNotDisturbTheCountIn)
@@ -687,7 +687,7 @@ TEST_F(EngineTest, FutureStartInsideAQuantumLandsAtItsEnd)
         run(1);
     }
     EXPECT_TRUE(fakeReaper.regions.empty());
-    EXPECT_NEAR(fakeReaper.playPosition, (now - startTime).count() / 1e6 - 1., 1e-3);
+    EXPECT_NEAR(fakeReaper.playPosition, ((now - startTime).count() / 1e6) - 1., 1e-3);
 }
 
 TEST_F(EngineTest, FutureStartWithoutPeersIsOnTime)
@@ -776,11 +776,11 @@ TEST_F(EngineTest, LeftoversOfASavedLaunchAreRemoved)
     connect(1);
     fakeReaper.markers = {
         {0., 120., 4, 4, false},
-        {8.,  90., 4, 4, false}
+        {8.,  90., 4, 4, false},
     };
     fakeReaper.regions = {
         {5, 0.,  2.,   "reablink target"},
-        {6, 8., 10., "reablink pre-roll"}
+        {6, 8., 10., "reablink pre-roll"},
     };
     fakeReaper.nextRegionId = 7;
     followSession();
@@ -796,11 +796,11 @@ TEST_F(EngineTest, OnlyTheItemOfASavedLaunchIsRemoved)
     fakeReaper.trackCount = 2;
     fakeReaper.markers = {
         {0., 120., 4, 4, false},
-        {8., 120., 4, 4, false}
+        {8., 120., 4, 4, false},
     };
     fakeReaper.regions = {
         {5, 0.,  2.,   "reablink target"},
-        {6, 8., 10., "reablink pre-roll"}
+        {6, 8., 10., "reablink pre-roll"},
     };
     fakeReaper.nextRegionId = 7;
     MediaTrack* first = GetTrack(nullptr, 0);
@@ -867,7 +867,7 @@ TEST_F(EngineTest, LaunchOffsetMovesTheStart)
     session->setIsPlaying(true, now);
     run(2);
     ASSERT_EQ(fakeReaper.regions.size(), 2u);
-    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, 85 * TICK + BUFFER + 0.05, 1e-4);
+    EXPECT_NEAR(fakeReaper.playPosition - fakeReaper.regions[1].start, (85 * TICK) + BUFFER + 0.05, 1e-4);
 }
 
 TEST_F(EngineTest, QuantizedLaunchLandsInPhaseAndCleansUp)
@@ -875,10 +875,10 @@ TEST_F(EngineTest, QuantizedLaunchLandsInPhaseAndCleansUp)
     connect(1);
     fakeReaper.markers = {
         { 0., 100., 4, 4, false},
-        {4.8, 110., 4, 4, false}
+        {4.8, 110., 4, 4, false},
     };
     fakeReaper.regions = {
-        {70, 0., 2., "my reablink take"}
+        {70, 0., 2., "my reablink take"},
     };
     fakeReaper.nextRegionId = 71;
     fakeReaper.cursor = 9.2; // inside the second marker's section
@@ -1178,18 +1178,18 @@ TEST_F(EngineTest, LeadingBringsTheMeasureAfterAnOddOne)
 {
     FakeMarker oddMeasures[] = {
         {0., 120., 7, 8, false},
-        {0., 120., 3, 4, false}
+        {0., 120., 3, 4, false},
     };
     for (const FakeMarker& oddMeasure : oddMeasures)
     {
         for (int peers = 0; peers < 2; peers++)
         {
-            SCOPED_TRACE(oddMeasure.numerator * 10 + peers);
+            SCOPED_TRACE((oddMeasure.numerator * 10) + peers);
             ResetFakeReaper();
             double start = 0.5 * oddMeasure.numerator * 4. / oddMeasure.denominator;
             fakeReaper.markers = {
                 oddMeasure,
-                {start, 120., 4, 4, false}
+                {start, 120., 4, 4, false},
             };
             connect(peers);
             Engine leader;
@@ -1310,7 +1310,7 @@ TEST_F(EngineTest, MasterLaunchesAtItsOwnTempo)
     connect(1);
     fakeReaper.markers = {
         { 0., 100., 4, 4, false},
-        {4.8, 110., 4, 4, false}
+        {4.8, 110., 4, 4, false},
     };
     engine.setMaster(true);
     followSession();
@@ -1807,7 +1807,7 @@ TEST_F(EngineTest, TimelineOffsetIsInSecondsInEveryMeter)
 {
     connect(1);
     fakeReaper.markers = {
-        {0., 120., 6, 8, false}
+        {0., 120., 6, 8, false},
     };
     session->setIsPlaying(true, now);
     fakeReaper.playState = 1;

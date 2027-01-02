@@ -99,7 +99,7 @@ private:
     bool isPositionValid(const TickInput& input);
     void finishPlaying();
     void updateQuantum(const ActiveTempo& tempo);
-    void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session);
+    void pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session) const;
     void syncTempo(double position, ActiveTempo host, const TickInput& input, ableton::Link::SessionState* session);
     void syncPhase(const TickInput& input, ableton::Link::SessionState* session);
     void leadPhase(double beats, const TickInput& input, ableton::Link::SessionState* session);

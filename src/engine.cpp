@@ -51,7 +51,7 @@ static bool Differs(double a, double b, double tolerance)
 // Link sends tempo as whole microseconds per beat, so a smaller difference is only rounding.
 static bool IsSameTempo(double a, double b)
 {
-    return std::fabs(60.0e6 / a - 60.0e6 / b) < 1.;
+    return std::fabs((60.0e6 / a) - (60.0e6 / b)) < 1.;
 }
 
 static double ClampToLinkRange(double bpm)
@@ -601,7 +601,7 @@ bool Engine::isPositionValid(const TickInput& input)
 {
     if (mPlaying && !mPlayPositionValid)
     {
-        double staleEnd = mStalePlayPosition + input.bufferTime * std::max(1., mUserPlayRate) + MARKER_TIME_TOLERANCE;
+        double staleEnd = mStalePlayPosition + (input.bufferTime * std::max(1., mUserPlayRate)) + MARKER_TIME_TOLERANCE;
         bool isStale = input.playPosition >= mStalePlayPosition && input.playPosition <= staleEnd;
         mPlayPositionValid = !isStale && input.playPosition >= mStartPosition - MARKER_TIME_TOLERANCE;
     }
@@ -715,13 +715,13 @@ void Engine::preparePreroll(const TickInput& input, ableton::Link::SessionState*
 void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* session)
 {
     // REAPER starts in the first buffer that begins once OnPlayButton has done its work.
-    double nextBuffer = (input.hostTime - input.now).count() / 1.0e6 - GetOutputLatency();
+    double nextBuffer = ((input.hostTime - input.now).count() / 1.0e6) - GetOutputLatency();
     double missedBuffers = std::max(0., std::ceil((TRANSPORT_START_TIME - nextBuffer) / input.bufferTime));
     std::chrono::microseconds heardTime =
         input.hostTime + std::chrono::microseconds(llround(missedBuffers * input.bufferTime * 1.0e6));
 
     double elapsedTime = session->phaseAtTime(heardTime, mPrerollQuantum) * mPrerollBeatTime;
-    double remainingTime = mPrerollQuantum * mPrerollBeatTime - elapsedTime;
+    double remainingTime = (mPrerollQuantum * mPrerollBeatTime) - elapsedTime;
     if (remainingTime < MIN_COUNT_IN_TIME && mPrerollQuantum * mPrerollBeatTime > 2. * MIN_COUNT_IN_TIME)
     {
         return; // too late to queue the jump, so start with the next quantum
@@ -731,7 +731,7 @@ void Engine::startPreroll(const TickInput& input, ableton::Link::SessionState* s
     {
         setPlayRate(1.); // the count-in runs at the session's speed
     }
-    SetEditCurPos(mPrerollStart + (elapsedTime + mLaunchOffset) * masterRate(), false, false);
+    SetEditCurPos(mPrerollStart + ((elapsedTime + mLaunchOffset) * masterRate()), false, false);
     startTransport(input);
     mLaunchStage = LAUNCH_STARTED;
 }
@@ -837,7 +837,7 @@ void Engine::updateQuantum(const ActiveTempo& tempo)
     mQuantumSet = false;
 }
 
-void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session)
+void Engine::pushTempo(double bpm, const TickInput& input, ableton::Link::SessionState* session) const
 {
     bpm = ClampToLinkRange(bpm);
     if (mLocalTempoPush && !IsSameTempo(bpm, session->tempo()))
@@ -983,7 +983,7 @@ double Engine::expectedPhaseOffset(std::chrono::microseconds now)
         return mPhaseOffsets.average();
     }
     double elapsed = (now - mCorrectionStart).count() / 1.0e6;
-    return mCorrectionOffset + mRateCorrection * elapsed;
+    return mCorrectionOffset + (mRateCorrection * elapsed);
 }
 
 // The session or REAPER moved, so earlier samples and a running correction no longer apply.

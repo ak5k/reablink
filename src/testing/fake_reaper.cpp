@@ -37,7 +37,7 @@ struct Unchecked<function>
 
 static ReaProject* ToHandle(int projectId)
 {
-    return (ReaProject*)(INT_PTR)projectId;
+    return (ReaProject*)(INT_PTR)projectId; // NOLINT(performance-no-int-to-ptr): only a handle
 }
 
 // A null handle means the current tab.
@@ -104,7 +104,7 @@ static double ToQuarterNotes(const FakeProject* project, double time)
     {
         quarterNotes += (segments[i + 1].time - segments[i].time) * segments[i].bpm / 60.;
     }
-    return quarterNotes + (time - segments[last].time) * segments[last].bpm / 60.;
+    return quarterNotes + ((time - segments[last].time) * segments[last].bpm / 60.);
 }
 
 static double ToTime(const FakeProject* project, double quarterNotes)
@@ -114,10 +114,10 @@ static double ToTime(const FakeProject* project, double quarterNotes)
     for (int i = 0; i < (int)segments.size(); i++)
     {
         bool isLast = i + 1 == (int)segments.size();
-        double next = isLast ? 0. : start + (segments[i + 1].time - segments[i].time) * segments[i].bpm / 60.;
+        double next = isLast ? 0. : start + ((segments[i + 1].time - segments[i].time) * segments[i].bpm / 60.);
         if (isLast || quarterNotes < next - 1e-9)
         {
-            return segments[i].time + (quarterNotes - start) * 60. / segments[i].bpm;
+            return segments[i].time + ((quarterNotes - start) * 60. / segments[i].bpm);
         }
         start = next;
     }
@@ -138,6 +138,7 @@ static void ChangeTempo(FakeProject* project, double* bpm, double value)
         times.push_back(&region.end);
     }
     std::vector<double> positions;
+    positions.reserve(times.size());
     for (double* time : times)
     {
         positions.push_back(ToQuarterNotes(project, *time));
@@ -145,6 +146,7 @@ static void ChangeTempo(FakeProject* project, double* bpm, double value)
     *bpm = value;
     // Ascending, so each marker is placed after the ones before it.
     std::vector<int> order;
+    order.reserve((int)times.size());
     for (int i = 0; i < (int)times.size(); i++)
     {
         order.push_back(i);
@@ -411,11 +413,11 @@ static double FakeTimeMap2_timeToBeats(
     {
         double count = (segments[i + 1].time - segments[i].time) * segments[i].bpm / 60. * segments[i].denominator / 4.;
         beats += count;
-        measures += (int)(count / segments[i].numerator + 1e-6);
+        measures += (int)((count / segments[i].numerator) + 1e-6);
     }
     const FakeMarker& segment = segments[index];
     double inSegment = (time - segment.time) * segment.bpm / 60. * segment.denominator / 4.;
-    int inSegmentMeasures = (int)(inSegment / segment.numerator + 1e-9);
+    int inSegmentMeasures = (int)((inSegment / segment.numerator) + 1e-9);
     if (length)
     {
         *length = segment.numerator;
@@ -433,7 +435,7 @@ static double FakeTimeMap2_timeToBeats(
         return beats + inSegment;
     }
     *measure = measures + inSegmentMeasures;
-    return inSegment - inSegmentMeasures * segment.numerator;
+    return inSegment - (inSegmentMeasures * segment.numerator);
 }
 
 static double FakeTimeMap2_beatsToTime(ReaProject* handle, double beats, const int* measure)
@@ -447,14 +449,14 @@ static double FakeTimeMap2_beatsToTime(ReaProject* handle, double beats, const i
         double beatTime = 60. / segment.bpm * 4. / segment.denominator;
         if (i + 1 < (int)segments.size())
         {
-            int count = (int)((segments[i + 1].time - segment.time) / beatTime / segment.numerator + 1e-6);
+            int count = (int)(((segments[i + 1].time - segment.time) / beatTime / segment.numerator) + 1e-6);
             if (*measure >= measures + count)
             {
                 measures += count;
                 continue;
             }
         }
-        return segment.time + ((*measure - measures) * segment.numerator + beats) * beatTime;
+        return segment.time + ((((*measure - measures) * segment.numerator) + beats) * beatTime);
     }
 }
 
@@ -587,7 +589,7 @@ static void FakeGoToRegion(ReaProject* handle, int id, bool)
 // A track is a handle made of its project and index.
 static MediaTrack* ToTrack(int projectId, int index)
 {
-    return (MediaTrack*)(INT_PTR)(projectId * 1000 + index);
+    return (MediaTrack*)(INT_PTR)((projectId * 1000) + index); // NOLINT(performance-no-int-to-ptr): only a handle
 }
 
 static MediaTrack* FakeGetTrack(ReaProject* handle, int index)
@@ -907,7 +909,8 @@ static void Advance(FakeProject* project, double seconds)
     }
     project->sinceJump += seconds * project->playRate;
     bool isReported = project->reportDelay == 0.;
-    project->nextBlockPosition = isReported ? project->playPosition : project->stalePosition + 0.01 * project->playRate;
+    project->nextBlockPosition =
+        isReported ? project->playPosition : project->stalePosition + (0.01 * project->playRate);
     if (project->queuedRegion == 0)
     {
         return;

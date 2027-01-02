@@ -24,7 +24,7 @@ struct PublishedFunction
 // The ReaScript API as released in v0.5.7. Scripts depend on it: add functions, never change these.
 // Only a misleading parameter name may be corrected: scripts pass arguments by position. Keep suffixes such as Out,
 // which REAPER gives a meaning.
-static const PublishedFunction publishedFunctions[] = {
+static const PublishedFunction PUBLISHED_FUNCTIONS[] = {
     {        "GetAudioBufferTimingInfo",   "void",      "int*,double*,double*",                "lenOut,srateOut,timeOut"},
     {                   "GetBeatAtTime", "double",             "double,double",                           "time,quantum"},
     {                     "GetClockNow", "double",                          "",                                       ""},
@@ -93,7 +93,7 @@ protected:
         return (Function*)fakeReaper.registered[std::string("API_Blink_") + name];
     }
 
-    void runBuffer(int length)
+    static void runBuffer(int length)
     {
         audio_hook_register_t* hook = fakeReaper.audioHook;
         ASSERT_NE(hook, nullptr);
@@ -101,7 +101,7 @@ protected:
         RunAudioHook(hook, true, length);
     }
 
-    bool runCommand(int command)
+    static bool runCommand(int command)
     {
         return ((bool (*)(int, int))fakeReaper.registered["hookcommand"])(command, 0);
     }
@@ -119,7 +119,7 @@ protected:
     }
 
     // Waits until the last buffer, one sample long, is old.
-    void stopAudio()
+    static void stopAudio()
     {
         runBuffer(1);
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -128,7 +128,7 @@ protected:
 
 TEST_F(ApiTest, PublishedFunctionsAreUnchanged)
 {
-    for (const PublishedFunction& published : publishedFunctions)
+    for (const PublishedFunction& published : PUBLISHED_FUNCTIONS)
     {
         SCOPED_TRACE(published.name);
         std::string name = published.name;
@@ -151,12 +151,14 @@ TEST_F(ApiTest, VersionDoesNotDependOnTheDecimalSeparator)
 {
     double version = get<double()>("GetVersion")();
     EXPECT_GT(version, 0.) << "The build found no version tag.";
+    // NOLINTBEGIN(concurrency-mt-unsafe): nothing else runs here
     if (!setlocale(LC_NUMERIC, "fi-FI") && !setlocale(LC_NUMERIC, "fi_FI.UTF-8"))
     {
         GTEST_SKIP() << "This system has no locale with a decimal comma.";
     }
     double versionWithComma = get<double()>("GetVersion")();
     setlocale(LC_NUMERIC, "C");
+    // NOLINTEND(concurrency-mt-unsafe)
     EXPECT_EQ(versionWithComma, version);
 }
 
@@ -589,7 +591,7 @@ TEST_F(ApiTest, ModesAndQuantumRoundTrip)
 }
 
 // Numbers that a script can pass by mistake
-static const double oddNumbers[] = {
+static const double ODD_NUMBERS[] = {
     std::numeric_limits<double>::quiet_NaN(),
     std::numeric_limits<double>::infinity(),
     -std::numeric_limits<double>::infinity(),
@@ -598,7 +600,7 @@ static const double oddNumbers[] = {
     1e13, // seconds, more than 64 bits of microseconds hold
 };
 
-static const double oddQuantums[] = {
+static const double ODD_QUANTUMS[] = {
     std::numeric_limits<double>::quiet_NaN(),
     std::numeric_limits<double>::infinity(),
     1e300,
@@ -629,7 +631,7 @@ TEST_F(ApiTest, TempoIsLimitedToLinksRange)
         {1e300, 999.},
         {   1.,  20.},
         {   0.,  20.},
-        {  -1.,  20.}
+        {  -1.,  20.},
     };
     for (double* tempo : tempos)
     {
@@ -652,7 +654,7 @@ TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
         EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(10., 4.), beat);
         EXPECT_FALSE(get<bool()>("GetPlaying")());
     };
-    for (double number : oddNumbers)
+    for (double number : ODD_NUMBERS)
     {
         SCOPED_TRACE(number);
         get<void(double, double)>("SetTempoAtTime")(90., number);
@@ -665,7 +667,7 @@ TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
         get<void(bool, double, double, double)>("SetPlayingAndBeatAtTimeRequest")(true, 1., number, 4.);
         expectNoChange();
     }
-    for (double quantum : oddQuantums)
+    for (double quantum : ODD_QUANTUMS)
     {
         SCOPED_TRACE(quantum);
         get<void(double, double, double)>("SetBeatAtTimeRequest")(1., 1., quantum);
@@ -674,11 +676,11 @@ TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
         expectNoChange();
     }
     get<void(bool, double)>("SetPlaying")(true, 1.);
-    for (double number : oddNumbers)
+    for (double number : ODD_NUMBERS)
     {
         get<void(double, double)>("SetBeatAtStartPlayingTimeRequest")(number, 4.);
     }
-    for (double quantum : oddQuantums)
+    for (double quantum : ODD_QUANTUMS)
     {
         get<void(double, double)>("SetBeatAtStartPlayingTimeRequest")(1., quantum);
     }
@@ -688,14 +690,14 @@ TEST_F(ApiTest, OddTimesBeatsAndQuantumsChangeNothing)
 TEST_F(ApiTest, GettersReturnZeroForOddNumbers)
 {
     get<void(double, double, double)>("SetBeatAtTimeForce")(1., 1., 4.);
-    for (double number : oddNumbers)
+    for (double number : ODD_NUMBERS)
     {
         SCOPED_TRACE(number);
         EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(number, 4.), 0.);
         EXPECT_EQ(get<double(double, double)>("GetPhaseAtTime")(number, 4.), 0.);
         EXPECT_EQ(get<double(double, double)>("GetTimeAtBeat")(number, 4.), 0.);
     }
-    for (double quantum : oddQuantums)
+    for (double quantum : ODD_QUANTUMS)
     {
         SCOPED_TRACE(quantum);
         EXPECT_EQ(get<double(double, double)>("GetBeatAtTime")(1.1, quantum), 0.);
@@ -710,7 +712,7 @@ TEST_F(ApiTest, GettersReturnZeroForOddNumbers)
 TEST_F(ApiTest, OddQuantumsAreIgnored)
 {
     get<void(double)>("SetQuantum")(3.);
-    for (double quantum : oddQuantums)
+    for (double quantum : ODD_QUANTUMS)
     {
         SCOPED_TRACE(quantum);
         get<void(double)>("SetQuantum")(quantum);

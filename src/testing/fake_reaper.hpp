@@ -90,6 +90,7 @@ struct FakeReaper : FakeProject
     int audioHookCount = 0;
     bool audioHookFails = false;
     bool isAudioRunning = true;
+    // NOLINTNEXTLINE(readability-identifier-naming): a name of the REAPER SDK
     struct audio_hook_register_t* audioHook = nullptr;
     int timerCount = 0;
     bool timerFails = false;

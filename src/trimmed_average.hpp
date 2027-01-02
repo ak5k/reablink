@@ -8,7 +8,7 @@ namespace reablink
 class TrimmedAverage
 {
 public:
-    TrimmedAverage(int maxCount);
+    explicit TrimmedAverage(int maxCount);
     void add(double value);
     double average();
     int count() const;
