@@ -11,6 +11,7 @@ project(
 )
 
 set(TESTS_WITHOUT_MAIN ON)
+set(REAPER_TESTS ON)
 include(common/cmake/reaper-plugin.cmake)
 
 FetchContent_Declare(
