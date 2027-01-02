@@ -77,8 +77,8 @@ static BufferTimingFeed bufferTimingFeed; // written by the audio thread
 
 static const ableton::Link::Clock LINK_CLOCK;
 
-// Link shares its session with threads of its own, so the next five may use its locks and the heap. Everything else
-// here uses neither.
+// Link shares its session with threads of its own. So the functions with ALLOW_BLOCKING_HERE() may use its locks and
+// the heap, and nothing else that REAPER calls.
 static LinkSession* RequireLinkSession()
 {
     ALLOW_BLOCKING_HERE();

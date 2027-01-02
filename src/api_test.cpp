@@ -219,14 +219,24 @@ static void PlayAndDisable()
 {
     fakeReaper.playState = 1;
     PassTime();
-    ((void (*)(bool))fakeReaper.registered["API_Blink_SetEnabled"])(false);
+    void (*setEnabled)(bool) = nullptr;
+    {
+        ALLOW_BLOCKING_HERE(); // only the fake looks it up
+        setEnabled = (void (*)(bool))fakeReaper.registered["API_Blink_SetEnabled"];
+    }
+    setEnabled(false);
 }
 
 static void PlayAndTurnPuppetOff()
 {
     fakeReaper.playState = 1;
     PassTime();
-    ((void (*)(bool, bool*))fakeReaper.registered["API_Blink_SetPuppet"])(false, nullptr);
+    void (*setPuppet)(bool, bool*) = nullptr;
+    {
+        ALLOW_BLOCKING_HERE(); // only the fake looks it up
+        setPuppet = (void (*)(bool, bool*))fakeReaper.registered["API_Blink_SetPuppet"];
+    }
+    setPuppet(false, nullptr);
 }
 
 // Link counts microseconds, and ignores a start or stop that is not later than the one before.
@@ -252,7 +262,7 @@ TEST_F(ApiTest, DisablingInsideATickWaitsForItsEnd)
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
     get<void()>("StartStop")();
-    OnPlayButton = WITHOUT_CHECK(PlayAndDisable);
+    OnPlayButton = PlayAndDisable;
     RunTimer();
     EXPECT_FALSE(get<bool()>("GetEnabled")());
     EXPECT_FALSE(get<bool()>("GetPlaying")()); // the tick's session state must not come after the stop
@@ -265,7 +275,7 @@ TEST_F(ApiTest, TurningPuppetOffInsideATickWaitsForItsEnd)
     get<void(bool, bool*)>("SetPuppet")(true, nullptr);
     get<void(bool)>("SetEnabled")(true);
     get<void()>("StartStop")();
-    OnPlayButton = WITHOUT_CHECK(PlayAndTurnPuppetOff);
+    OnPlayButton = PlayAndTurnPuppetOff;
     RunTimer();
     EXPECT_FALSE(get<bool()>("GetPuppet")());
 
