@@ -11,41 +11,7 @@ permissions:
 
 jobs:
   build:
-    uses: ./.github/workflows/build-matrix.yml
+    uses: ak5k/reaper-common/.github/workflows/plugin-build.yml@main
 
-  test-linux:
-    name: test-${{ matrix.preset }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [ci, asan, tsan]
-        os: [ubuntu-latest]
-        include:
-          # The realtime sanitizer needs Clang 20 or later.
-          - preset: rtsan
-            os: ubuntu-26.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # The test of the version number needs the tags.
-          fetch-depth: 0
-
-      - name: Cache CMake deps
-        uses: actions/cache@v6
-        with:
-          path: build/${{ matrix.preset }}/_deps
-          key: test-${{ matrix.preset }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake') }}
-
-      - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build clang
-
-      - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
-
-      - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
-
-      - name: Test
-        run: ctest --preset ${{ matrix.preset }} -j
+  checks:
+    uses: ak5k/reaper-common/.github/workflows/plugin-checks.yml@main

@@ -1,0 +1,5 @@
+[submodule "common"]
+	path = common
+	url = https://github.com/ak5k/reaper-common
+	branch = main
+	ignore = all

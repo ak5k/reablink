@@ -24,9 +24,11 @@ ReaBlink Monitor turns on Link, Puppet and the captured transport commands while
 
 ## Build and test
 
-Needs CMake 3.28 or later. The presets are `windows`, `macos` and `linux`:
+Needs CMake 4.2 or later. The build system is in [reaper-common](https://github.com/ak5k/reaper-common), a submodule. The presets are `windows` (Visual Studio), `macos` (Xcode) and `linux`:
 
 ```sh
+git clone --recurse-submodules https://github.com/ak5k/reablink
+cd reablink
 cmake --preset linux
 cmake --build --preset linux
 ctest --preset linux -j
