@@ -18,6 +18,8 @@ REAPER renders its own audio, and an extension can only start its transport and 
 [Quick start user guide](https://github.com/ak5k/reablink/wiki/Quick-start-user-guide)<br/>
 [More information](https://forum.cockos.com/showthread.php?t=254027)
 
+See also the [system requirements](https://github.com/ak5k/reaper-common/blob/main/docs/system-requirements.md).
+
 ReaBlink Monitor turns on Link, Puppet and the captured transport commands while its window is open. To add it, open REAPER's action list, choose New action > Load ReaScript, and pick `ReaBlink_Monitor.lua` from the latest release. The other scripts in `scripts/` load the same way.
 
 ![ReaBlink Monitor next to another Link application](https://i.imgur.com/Q8PZUIk.gif)
